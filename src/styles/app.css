@@ -1857,3 +1857,16 @@ a.tl-chip:hover, button.tl-chip:hover { background: var(--lime); }
   .rf-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (hover: none) { .rf-hint { display: none; } }
+
+/* Two-step sign-in */
+.ts-page{min-height:100dvh;display:grid;place-items:center;padding:20px}
+.ts-bg{position:fixed;inset:0;z-index:120;display:grid;place-items:center;padding:20px;background:rgba(0,0,0,.6);overflow:auto}
+.ts-box{width:min(420px,100%)}
+.ts-qr{display:block;width:200px;height:200px;margin:12px auto;background:#fff;padding:8px;border-radius:12px}
+.ts-key{font-family:ui-monospace,monospace;font-size:13px;word-break:break-all;text-align:center;user-select:all}
+.ts-err{color:var(--bad)}
+.ts-err:empty{display:none}
+
+/* Small inline inputs: leave days a year, corrected punch-out */
+.lv-allow{display:inline-flex;align-items:center;gap:8px;margin:8px 0}
+.lv-allow input{width:120px;padding:8px 10px;border:1px solid #c9ccd6;border-radius:10px;background:#fff;color:#0a0a0a;font:inherit}

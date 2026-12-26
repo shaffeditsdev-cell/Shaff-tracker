@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useEffect, useMemo, useState } from 'react'
 import * as api from '../supa'
 import type { SessionRow } from '../supa'
+import Deleted from './Deleted'
 import { useStore } from './store'
 
 const ONLINE_MS = 5 * 60 * 1000
@@ -139,6 +140,7 @@ export default function Activity() {
         </AnimatePresence>
         <p className="sub" style={{ marginTop: 10 }}>"Last seen" means they closed the app without signing out. Times are recorded by the server.</p>
       </section>
+      <Deleted />
     </>
   )
 }

@@ -1,4 +1,4 @@
-// Saving HR documents (Founder and Developer only). In the database once supabase/24_hr_documents.sql
+// Saving HR documents (hi@ and adhi@ only). In the database once supabase/24_hr_documents.sql
 // has been run; until then in this browser. Company settings are one extra row with template 'settings'.
 import { sb } from '../supa'
 import { DEFAULT_COMPANY, type Company } from './engine'
@@ -12,6 +12,8 @@ export interface DocData {
   salary: Salary
   /** Signature images as PNG data URLs. company = this document's own (else the one in Settings). */
   sigs: { company?: string; employee?: string }
+  /** The letterhead as it was when the letter was made final. */
+  company?: Company
 }
 
 export interface HrDoc {
@@ -24,6 +26,8 @@ export interface HrDoc {
   data: DocData
   created_at: string
   updated_at: string
+  /** Set once the letter is final: it can no longer be edited or deleted (30_loophole_fixes.sql). */
+  locked_at?: string | null
 }
 export type DocFields = Pick<HrDoc, 'template' | 'title' | 'employee' | 'designation' | 'reference' | 'data'>
 
@@ -59,10 +63,12 @@ const missingTable = (e: unknown) => {
   const x = e as { code?: string; message?: string } | null
   return !!x && (x.code === '42P01' || x.code === 'PGRST205' || /relation .* does not exist|could not find the table/i.test(x.message || ''))
 }
-const COLS = 'id, template, title, employee, designation, reference, data, created_at, updated_at'
+let COLS = 'id, template, title, employee, designation, reference, data, created_at, updated_at, locked_at'
+/** False until 30_loophole_fixes.sql lets letters be locked. */
+export let canLock = true
 const fix = (d: Row): Row => {
   const x: Partial<DocData> = d.data || {}
-  return { ...d, data: { values: x.values || {}, blocks: x.blocks || [], salary: x.salary || blankSalary(), sigs: x.sigs || {} } }
+  return { ...d, data: { values: x.values || {}, blocks: x.blocks || [], salary: x.salary || blankSalary(), sigs: x.sigs || {}, ...(x.company ? { company: x.company } : {}) } }
 }
 
 let settingsRow: Row | null = null
@@ -70,7 +76,12 @@ let settingsRow: Row | null = null
 /** All documents (newest edit first) and the company settings. */
 export async function loadAll(): Promise<{ docs: HrDoc[]; settings: Settings }> {
   let rows: Row[]
-  const r = await sb.from('hr_documents').select(COLS).order('updated_at', { ascending: false })
+  let r = await sb.from('hr_documents').select(COLS).order('updated_at', { ascending: false })
+  if (r.error && canLock && /locked_at/.test(r.error.message)) {
+    canLock = false
+    COLS = COLS.replace(', locked_at', '')
+    r = await sb.from('hr_documents').select(COLS).order('updated_at', { ascending: false })
+  }
   if (r.error) {
     if (!missingTable(r.error)) throw r.error
     mode = 'local'
@@ -102,6 +113,14 @@ export async function saveDoc(id: number, f: DocFields): Promise<HrDoc> {
     return d
   }
   const r = await sb.from('hr_documents').update(f).eq('id', id).select(COLS)
+  if (r.error) throw r.error
+  if (!r.data || !r.data.length) throw new Error('Not allowed')
+  return fix(r.data[0] as unknown as Row)
+}
+
+/** Make a letter final, or (Founder only, the database checks) open it again. */
+export async function lockDoc(id: number, on: boolean): Promise<HrDoc> {
+  const r = await sb.from('hr_documents').update({ locked_at: on ? new Date().toISOString() : null }).eq('id', id).select(COLS)
   if (r.error) throw r.error
   if (!r.data || !r.data.length) throw new Error('Not allowed')
   return fix(r.data[0] as unknown as Row)

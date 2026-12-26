@@ -109,6 +109,16 @@ header.top {
 .subnav button[aria-selected="true"] { color: #000; font-weight: 700; border-color: transparent; }
 .subnav button:active { transform: scale(.96); }
 .sub-pill { position: absolute; inset: -1px; border-radius: 999px; background: var(--lime); }
+/* Attendance pages, inside the white card */
+.att-tabs { display: flex; gap: 6px; margin-bottom: 16px; overflow-x: auto; scrollbar-width: none; }
+.att-tabs::-webkit-scrollbar { display: none; }
+.att-tabs button {
+  position: relative; border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 999px;
+  min-height: 40px; padding: 8px clamp(8px, 3.4vw, 16px); font: 500 clamp(13px, 3.6vw, 14.5px) var(--body); white-space: nowrap; cursor: pointer; transition: color .2s;
+}
+.att-tabs button[aria-selected="true"] { color: #fff; font-weight: 700; }
+@media (max-width: 380px) { .att-tabs { gap: 4px; } .att-tabs button { padding: 8px 9px; } }
+.att-tab-pill { position: absolute; inset: -1px; border-radius: 999px; background: #000; }
 .sub-l { position: relative; display: inline-flex; align-items: center; gap: 6px; }
 .sub-b { font-style: normal; background: var(--blue); color: #fff; border-radius: 999px; font-size: 11px; padding: 0 7px; line-height: 18px; }
 
@@ -119,6 +129,11 @@ main { padding-top: 6px; }
   .toast { bottom: calc(20px + env(safe-area-inset-bottom)) !important; }
   header.top { padding: 12px 14px 10px; }
   .subnav { padding: 0 12px 4px; }
+  /* Four Team tabs side by side on a phone, badge included. */
+  .subnav.four { gap: 3px; }
+  .subnav.four button { padding: 8px clamp(6px, 2.3vw, 13px); font-size: clamp(12.5px, 3.6vw, 16px); }
+  .subnav.four .sub-l { gap: 4px; }
+  .subnav.four .sub-b { padding: 0 6px; }
 }
 
 /* Bell: rings when something is overdue */

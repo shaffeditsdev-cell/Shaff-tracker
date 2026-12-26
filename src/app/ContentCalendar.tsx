@@ -1,17 +1,19 @@
-// Client calendar, in the side rail (owner only: hi@shaffedits.com). Edit each client's 3, 6, 9 or 12-month calendar by
+// Client calendar, in the side rail (owner only: hi@shaffedits.com): every client by name, then one client's page, where
+// their calendar is made and edited. Edit each client's 3, 6, 9 or 12-month calendar by
 // month, week or day, preview it and share it. Edits stay a draft until "Save changes"; adding or
 // deleting a post saves at once. The database refuses every other account (11_client_calendar.sql).
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as cal from '../calendar'
 import type { CalItem, ClientCalendar } from '../calendar'
 import { drawCalendarPages, pagesToPdf, savePdf } from '../calendarPdf'
 import { absUrl } from '../routes'
 import { CalendarHeading, ClientView, MonthGrid, PostCard } from './CalendarGrid'
-import { ClientInput } from './bits'
+import { clientKey } from './clientData'
 import ClientLogo from './ClientLogo'
 import { SaveToDrive } from './Drive'
+import { useClientFolders } from './items'
 import { iso, toast } from './lib'
-import { useClients, useStore } from './store'
+import { useStore } from './store'
 
 type View = 'month' | 'week' | 'day'
 const VIEWS: Array<[View, string]> = [['month', 'Month'], ['week', 'Week'], ['day', 'Day']]
@@ -20,6 +22,8 @@ const VIEWS: Array<[View, string]> = [['month', 'Month'], ['week', 'Week'], ['da
 const drafts = new Map<number, Map<string, CalItem>>()
 let lastPicked: number | null = null
 let lastView: View = 'month'
+/** Opens this calendar first on its client's page. */
+export const showCalendar = (id: number) => { lastPicked = id }
 window.addEventListener('beforeunload', (e) => { if ([...drafts.values()].some((d) => d.size)) e.preventDefault() })
 
 const SETUP = 'Client calendars are not set up yet. Run supabase/11_client_calendar.sql in the Supabase SQL Editor, then reload.'
@@ -95,10 +99,79 @@ export default function ContentCalendar() {
   return <Calendars />
 }
 
+const byStart = (a: ClientCalendar, b: ClientCalendar) => a.start_month.localeCompare(b.start_month) || a.id - b.id
+/** The first day after the calendar's last month. */
+const endOf = (c: ClientCalendar) => cal.monthStart(c.start_month, (c.months || 3) + 1)
+/** A client's calendar for today, else the next one to start, else the latest. */
+const currentOf = (mine: ClientCalendar[]) => mine.find((x) => endOf(x) > iso(0)) || mine[mine.length - 1] || null
+/** 'Dec 2026 to Feb 2027' */
+const span = (c: ClientCalendar) => cal.monthShort(c.start_month, 1) + ' to ' + cal.monthShort(c.start_month, c.months || 3)
+
+/** Every client by name; tapping one opens their page. */
 function Calendars() {
-  const clients = useClients()
+  const { ui, set } = useStore()
+  const folders = useClientFolders()
   const [list, setList] = useState<ClientCalendar[] | null>(null)
-  const [id, setId] = useState<number | null>(lastPicked)
+  const [err, setErr] = useState('')
+  const [other, setOther] = useState<string | null>(null)
+
+  const loadList = useCallback(async () => {
+    try { setList(await cal.listCalendars()); setErr('') } catch (e) { setErr(failed(e) ? SETUP : 'Could not load calendars. Check your connection and refresh.') }
+  }, [])
+  useEffect(() => { loadList() }, [loadList])
+
+  // Clients as on the Tasks page, plus any name that only has a calendar, so no calendar is out of reach.
+  const names = useMemo(() => {
+    const byKey = new Map<string, string>()
+    for (const n of [...folders, ...(list || []).map((x) => x.client_name)]) { const k = clientKey(n); if (k && !byKey.has(k)) byKey.set(k, n.trim()) }
+    return [...byKey.values()].sort((a, b) => a.localeCompare(b))
+  }, [folders, list])
+
+  const open = (name: string) => { setOther(null); set({ calFor: name }, true); window.scrollTo(0, 0) }
+  const alert = err && <p className="note" role="alert" style={{ color: 'var(--bad)', marginBottom: 12 }}>{err}</p>
+  if (!list) return alert || <p className="note">Loading calendars…</p>
+  const of = (name: string) => list.filter((x) => clientKey(x.client_name) === clientKey(name)).sort(byStart)
+
+  if (ui.calFor) {
+    const name = names.find((n) => clientKey(n) === clientKey(ui.calFor)) || ui.calFor.trim()
+    return <>{alert}<OneClient key={clientKey(name)} client={name} mine={of(name)} loadList={loadList} onBack={() => open('')} /></>
+  }
+
+  return (
+    <div className="tb">
+      {alert}
+      <p className="note clc-private">Tap a client to open or create their calendar. Private: only hi@shaffedits.com can see this page.</p>
+      <div className="tb-faces">
+        {names.map((n) => {
+          const mine = of(n), now = currentOf(mine)
+          const unsaved = mine.reduce((sum, x) => sum + (drafts.get(x.id)?.size || 0), 0)
+          return (
+            <button key={n} type="button" className="tb-face" onClick={() => open(n)}>
+              <ClientLogo name={n} /><b>{n}</b>
+              <small>{now ? span(now) : 'No calendar yet'}{mine.length > 1 && ` · ${mine.length} calendars`}{unsaved > 0 && <em> · {unsaved} not saved</em>}</small>
+            </button>
+          )
+        })}
+      </div>
+      {!names.length && <p className="tb-none">No clients yet. Add one below to start their calendar.</p>}
+      {other === null
+        ? <button type="button" className="btn ghost" onClick={() => setOther('')}>+ Client not listed</button>
+        : (
+          <form className="editor clc-new" onSubmit={(e) => { e.preventDefault(); if (other.trim()) open(other.trim()) }}>
+            <label>Client name<input autoFocus value={other} maxLength={120} onChange={(e) => setOther(e.target.value)} /></label>
+            <div className="acts">
+              <button className="btn" disabled={!other.trim()}>Continue</button>
+              <button className="btn ghost" type="button" onClick={() => setOther(null)}>Cancel</button>
+            </div>
+          </form>
+        )}
+    </div>
+  )
+}
+
+/** One client: their calendar, or the form to create it. */
+function OneClient({ client, mine, loadList, onBack }: { client: string; mine: ClientCalendar[]; loadList: () => Promise<void>; onBack: () => void }) {
+  const [picked, setId] = useState<number | null>(lastPicked)
   const [saved, setSaved] = useState<CalItem[]>([])
   const [loadedFor, setLoadedFor] = useState<number | null>(null)
   const [, setTick] = useState(0)
@@ -112,14 +185,17 @@ function Calendars() {
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [adding, setAdding] = useState(false)
-  const [name, setName] = useState('')
-  const [start, setStart] = useState(iso(0).slice(0, 7))
+  // A new calendar starts this month, or right after the client's last one.
+  const nextStart = [iso(0), ...mine.map(endOf)].sort().pop()!.slice(0, 7)
+  const [startPick, setStart] = useState('')
+  const start = startPick || nextStart
   const [length, setLength] = useState(3)
   // Shortening deletes posts, so it waits for a second tap.
   const [shorten, setShorten] = useState<number | null>(null)
   const [delArm, setDelArm] = useState(false)
 
-  const c = list?.find((x) => x.id === id) || null
+  const c = mine.find((x) => x.id === picked) || currentOf(mine)
+  const id = c ? c.id : null
   const draft = (id !== null && drafts.get(id)) || new Map<string, CalItem>()
   const items = saved.map((i) => draft.get(cal.itemKey(i)) || i)
   const setView = (v: View) => { lastView = v; setViewState(v) }
@@ -131,18 +207,9 @@ function Calendars() {
   const first = c ? cal.monthStart(c.start_month, 1) : ''
   const last = c ? cal.addDays(cal.monthStart(c.start_month, months + 1), -1) : ''
 
-  const loadList = useCallback(async () => {
-    try {
-      const l = await cal.listCalendars()
-      setList(l)
-      setId((cur) => (l.some((x) => x.id === cur) ? cur : l[0]?.id ?? null))
-      setErr('')
-    } catch (e) { setList([]); setErr(failed(e) ? SETUP : 'Could not load calendars. Check your connection and refresh.') }
-  }, [])
-  useEffect(() => { loadList() }, [loadList])
-
   useEffect(() => {
-    lastPicked = id
+    if (id !== null) lastPicked = id
+    setErr('')
     setDelArm(false)
     setShorten(null)
     if (id === null) return
@@ -254,16 +321,14 @@ function Calendars() {
 
   async function create(e: React.FormEvent) {
     e.preventDefault()
-    if (!name.trim() || !start) return
+    if (!start || busy) return
     setBusy(true)
     try {
-      const nid = await cal.createCalendar(name, start, length)
+      const nid = await cal.createCalendar(client, start, length)
       await loadList()
-      setId(nid); setMonth(1); setWeek(1); setAdding(false); setName('')
+      setId(nid); setMonth(1); setWeek(1); setAdding(false); setStart('')
     } catch (x) { toast(failed(x) ? SETUP : 'Could not create the calendar. Try again.') } finally { setBusy(false) }
   }
-
-  if (!list) return <p className="note">Loading calendars…</p>
 
   const changed = new Set(draft.keys())
   const weekItems = items.filter((i) => i.month_no === month && i.week_no === week).sort((a, b) => a.slot - b.slot)
@@ -276,26 +341,30 @@ function Calendars() {
   return (
     <>
       {err && <p className="note" role="alert" style={{ color: 'var(--bad)', marginBottom: 12 }}>{err}</p>}
-      <p className="note clc-private">Private: only hi@shaffedits.com can see and edit client calendars.</p>
-      <div className="filters">
-        {list.length > 0 && (
-          <>{c && <ClientLogo name={c.client_name} size={40} />}<select aria-label="Client calendar" value={id ?? ''} onChange={(e) => { setId(+e.target.value); setMonth(1); setWeek(1) }}>
-            {list.map((x) => <option key={x.id} value={x.id}>{x.client_name} · {x.months || 3} months from {cal.monthName(x.start_month, 1)}</option>)}
-          </select></>
-        )}
-        {!err && <button className="btn ghost" onClick={() => setAdding(!adding)}>+ New calendar</button>}
+      <div className="tb">
+        <div className="tb-row"><button type="button" className="btn ghost" onClick={onBack}>← All clients</button></div>
+        <div className="tb-client"><ClientLogo name={client} /><div><h2>{client}</h2>{c && <span className="tb-n">{span(c)}</span>}</div></div>
       </div>
-      {adding && (
+      {c && (
+        <div className="filters">
+          {mine.length > 1 && (
+            <select aria-label="Calendar" value={c.id} onChange={(e) => { setId(+e.target.value); setMonth(1); setWeek(1) }}>
+              {mine.map((x) => <option key={x.id} value={x.id}>{span(x)}</option>)}
+            </select>
+          )}
+          <button className="btn ghost" aria-expanded={adding} onClick={() => setAdding(!adding)}>+ New calendar</button>
+        </div>
+      )}
+      {(adding || !c) && (
         <form className="editor clc-new" onSubmit={create}>
+          {!c && <p className="sub" style={{ margin: 0 }}>No calendar yet. Pick the first month and the length to create one.</p>}
           <div className="fields">
-            <label>Client<ClientInput value={name} clients={clients} onChange={setName} /></label>
             <label>First month<input type="month" required value={start} onChange={(e) => setStart(e.target.value)} /></label>
             <label>Length<select value={length} onChange={(e) => setLength(+e.target.value)}>{cal.LENGTHS.map((n) => <option key={n} value={n}>{n} months</option>)}</select></label>
           </div>
-          <div className="acts"><button className="btn" disabled={busy || !name.trim()}>Create {length}-month calendar</button></div>
+          <div className="acts"><button className="btn" disabled={busy}>Create {length}-month calendar</button></div>
         </form>
       )}
-      {!c && !adding && !err && <p className="empty" style={{ color: 'var(--mute-inv)' }}>No client calendars yet.</p>}
       {c && loadedFor === c.id && (
         <>
           <div className="clc-actions">

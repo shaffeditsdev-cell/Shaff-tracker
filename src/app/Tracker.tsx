@@ -10,6 +10,7 @@ import '../styles/shell.css'
 import '../styles/light.css'
 import '../styles/board.css'
 import Activity from './Activity'
+import { needsCode, TwoStepGate, TwoStepSetup } from './TwoStep'
 import { MyAttendance, TeamCalendars, TeamToday } from './Attendance'
 import { ApplyLeave, LeaveRequests } from './Leave'
 import Meetings from './Meetings'
@@ -21,7 +22,7 @@ import { PhoneAppButtons } from './PhoneApp'
 import { Logo } from '../brand'
 import { IconCalendar, IconChart, IconClientCal, IconClients, IconLeads, IconDocs, IconHome, IconMoon, IconOut, IconProposal, IconSun, IconTasks, IconTeam } from './icons'
 import { canSeeProposals } from './proposalData'
-import Proposals from './Proposals'
+import ProposalsHub from './ProposalsHub'
 import Clients from './Clients'
 import Leads from './Leads'
 // Documents loads its PDF engine and fonts only when opened.
@@ -55,8 +56,12 @@ const SECTIONS: Array<{ tab: Tab; label: string; icon: ReactNode }> = [
 const isWork = (t: Tab) => t === 'tasks' || t === 'content'
 const WORK_SUBS = [['list', 'Tasks'], ['load', 'Team load'], ['perf', 'Performance'], ['meetings', 'Meetings']] as const
 const TEAM_SUBS: Array<[TeamSub, string]> = [['people', 'People'], ['approvals', 'Approvals'], ['activity', 'Activity']]
-const ATT_OWNER: Array<[AttSub, string]> = [['today', 'Today'], ['calendars', 'Calendars'], ['requests', 'Leave requests']]
 const ATT_TEAM: Array<[AttSub, string]> = [['me', 'My attendance'], ['leave', 'Leave']]
+/** Invoices share the Proposals page, for the accounts that can open them. */
+function SectionName({ s }: { s: { tab: Tab; label: string } }) {
+  const { me } = useStore()
+  return <>{s.tab === 'proposals' && api.canSeeBusiness(me) ? 'Proposals & invoices' : s.label}</>
+}
 const SPRING = { type: 'spring', stiffness: 520, damping: 40 } as const
 const IconMenu = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
 const IconClose = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
@@ -67,27 +72,28 @@ function useNav() {
   const g = remGroups(tasks)
   const badge: Partial<Record<Tab, number>> = {
     tasks: g.late.length + g.today.length,
-    team: members.filter((m) => m.status === 'pending').length,
+    // Owner accounts reach Attendance through Team, so its leave requests count there.
+    team: members.filter((m) => m.status === 'pending').length + (me.is_owner ? leavePending : 0),
     attendance: leavePending,
   }
-  const list = SECTIONS.filter((s) => (s.tab !== 'team' || ui.viewer === 'Owner') && (s.tab !== 'clients' || calOwner) && ((s.tab !== 'proposals' && s.tab !== 'clientList' && s.tab !== 'leads' && s.tab !== 'documents' && s.tab !== 'business') || canSeeProposals(me)) && (s.tab !== 'business' || api.canSeeBusiness(me)))
+  const list = SECTIONS.filter((s) => (s.tab !== 'team' || ui.viewer === 'Owner') && (s.tab !== 'attendance' || !me.is_owner) && (s.tab !== 'clients' || calOwner) && ((s.tab !== 'proposals' && s.tab !== 'clientList' && s.tab !== 'leads') || canSeeProposals(me)) && ((s.tab !== 'business' && s.tab !== 'documents') || api.canSeeBusiness(me)))
   const total = list.reduce((n, s) => n + (badge[s.tab] || 0), 0)
   return { list, badge, total, late: g.late.length > 0 }
 }
 
 /** Side rail (computers) or the phone menu panel: same items. */
 function NavItems({ kind, onPick }: { kind: 'rail' | 'drawer'; onPick: (t: Tab) => void }) {
-  const { ui } = useStore()
+  const { me, ui } = useStore()
   const { list, badge, late } = useNav()
   return (
     <>
       {list.map((s) => {
-        const on = ui.tab === s.tab || (s.tab === 'tasks' && ui.tab === 'content')
+        const on = ui.tab === s.tab || (s.tab === 'tasks' && ui.tab === 'content') || (s.tab === 'team' && ui.tab === 'attendance' && me.is_owner)
         return (
           <button key={s.tab} className={'ni' + (on ? ' on' : '')} aria-current={on ? 'page' : undefined} onClick={() => onPick(s.tab)}>
             {on && <motion.span layoutId={kind + '-pill'} className="ni-pill" transition={SPRING} />}
             <span className="ni-ic">{s.icon}{!!badge[s.tab] && <span className={'ni-b' + (s.tab === 'tasks' && late ? ' bad' : '')}>{badge[s.tab]! > 99 ? '99+' : badge[s.tab]}</span>}</span>
-            <span className="ni-l">{s.label}</span>
+            <span className="ni-l"><SectionName s={s} /></span>
           </button>
         )
       })}
@@ -114,6 +120,7 @@ function App() {
   const [ready, setReady] = useState(false)
   const [menu, setMenu] = useState(false)
   const [drawer, setDrawer] = useState(false)
+  const [twoStep, setTwoStep] = useState(false)
   const nav = useNav()
   const main = useRef<HTMLElement>(null)
   const prevTab = useRef<Tab>(ui.tab)
@@ -130,7 +137,7 @@ function App() {
   useEffect(() => {
     if (!me.is_owner || !ready || toldLeave.current || !leavePending) return
     toldLeave.current = true
-    setTimeout(() => toast(leavePending + ' leave request' + (leavePending === 1 ? '' : 's') + ' waiting for you. Open Attendance > Leave requests.'), 2500)
+    setTimeout(() => toast(leavePending + ' leave request' + (leavePending === 1 ? '' : 's') + ' waiting for you. Open Team > Attendance > Leave requests.'), 2500)
   }, [me.is_owner, ready, leavePending])
 
   useEffect(() => {
@@ -203,8 +210,8 @@ function App() {
   function pick(tab: Tab) {
     setMenu(false)
     setDrawer(false)
-    if (tab === ui.tab && ui.taskEdit === null && ui.editId === null && ui.propId === null && ui.cliId === null && ui.leadId === null && ui.docId === null && (tab !== 'tasks' || (ui.taskSub === 'list' && !ui.fClient)) && (tab !== 'documents' || ui.docSub === 'home')) { window.scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); return }
-    set({ ...FILTERS_OFF, tab, taskSub: 'list', editId: null, taskEdit: null, propId: null, cliId: null, leadId: null, docId: null, docSub: 'home', delArm: false, from: null }, true)
+    if (tab === ui.tab && ui.taskEdit === null && ui.editId === null && ui.propId === null && ui.cliId === null && ui.leadId === null && ui.docId === null && (tab !== 'tasks' || (ui.taskSub === 'list' && !ui.fClient)) && (tab !== 'clients' || !ui.calFor) && (tab !== 'documents' || ui.docSub === 'home') && (tab !== 'proposals' || ui.bizSub !== 'invoices')) { window.scrollTo({ top: 0, behavior: RM ? 'auto' : 'smooth' }); return }
+    set({ ...FILTERS_OFF, tab, taskSub: 'list', editId: null, taskEdit: null, propId: null, cliId: null, leadId: null, docId: null, docSub: 'home', bizSub: 'home', bizAt: '', calFor: '', delArm: false, from: null }, true)
     window.scrollTo(0, 0)
   }
 
@@ -212,21 +219,22 @@ function App() {
   const dir = ORDER.indexOf(ui.tab) - ORDER.indexOf(prevTab.current)
   useEffect(() => { prevTab.current = ui.tab }, [ui.tab])
   const detail = (ui.tab === 'tasks' && ui.taskEdit !== null) || (ui.tab === 'content' && ui.editId !== null) || (ui.tab === 'proposals' && ui.propId !== null) || (ui.tab === 'clientList' && ui.cliId !== null) || (ui.tab === 'leads' && ui.leadId !== null) || (ui.tab === 'documents' && ui.docId !== null)
-  const pageKey = ui.tab + ':' + (ui.tab === 'tasks' ? ui.taskSub + (ui.taskEdit === null ? ui.fClient : '') : ui.tab === 'attendance' ? ui.attSub : ui.tab === 'team' ? ui.teamSub : ui.tab === 'content' ? ui.cDiv : ui.tab === 'documents' ? ui.docSub : '') + ':' + (detail ? 'd' + (ui.taskEdit ?? ui.editId ?? ui.propId ?? ui.cliId ?? ui.leadId ?? ui.docId) : 'list')
+  const pageKey = ui.tab + ':' + (ui.tab === 'tasks' ? ui.taskSub + (ui.taskEdit === null ? ui.fClient : '') : ui.tab === 'attendance' ? (me.is_owner ? '' : ui.attSub) : ui.tab === 'team' ? ui.teamSub : ui.tab === 'content' ? ui.cDiv : ui.tab === 'documents' ? ui.docSub : '') + ':' + (detail ? 'd' + (ui.taskEdit ?? ui.editId ?? ui.propId ?? ui.cliId ?? ui.leadId ?? ui.docId) : 'list')
   const dx = detail ? 36 : dir > 0 ? 28 : dir < 0 ? -28 : 0
 
-  const title = ui.tab === 'overview' ? 'Overview' : ui.tab === 'business' ? 'Business' : isWork(ui.tab) ? 'Tasks' : ui.tab === 'leads' ? 'Leads' : ui.tab === 'clientList' ? 'Clients' : ui.tab === 'clients' ? 'Client calendar' : ui.tab === 'attendance' ? (me.is_owner ? (ui.attSub === 'requests' ? 'Leave requests' : 'Team attendance') : ui.attSub === 'leave' ? 'Leave' : 'My attendance') : ui.tab === 'proposals' ? 'Proposals' : ui.tab === 'documents' ? 'Documents' : 'Team'
+  const title = ui.tab === 'overview' ? 'Overview' : ui.tab === 'business' ? 'Business' : isWork(ui.tab) ? 'Tasks' : ui.tab === 'leads' ? 'Leads' : ui.tab === 'clientList' ? 'Clients' : ui.tab === 'clients' ? 'Client calendar' : ui.tab === 'attendance' ? (me.is_owner ? 'Team' : ui.attSub === 'leave' ? 'Leave' : 'My attendance') : ui.tab === 'proposals' ? 'Proposals' : ui.tab === 'documents' ? 'Documents' : 'Team'
   const pending = members.filter((m) => m.status === 'pending').length
+  const onInvoices = ui.tab === 'proposals' && ui.bizSub === 'invoices' && api.canSeeBusiness(me)
   let page: ReactNode
   if (ui.tab === 'overview') page = <Overview />
   else if (ui.tab === 'tasks') page = ui.taskSub === 'meetings' ? <Meetings /> : ui.taskSub === 'load' && full ? <WorkLoad /> : ui.taskSub === 'perf' && full ? <Performance /> : <Tasks />
   else if (ui.tab === 'content') page = <Content />
   else if (ui.tab === 'clients') page = calOwner ? <ContentCalendar /> : <Overview />
   else if (ui.tab === 'attendance') page = !me.is_owner ? (ui.attSub === 'leave' ? <ApplyLeave /> : <MyAttendance />) : ui.attSub === 'calendars' ? <TeamCalendars /> : ui.attSub === 'requests' ? <LeaveRequests /> : <TeamToday />
-  else if (ui.tab === 'proposals') page = <Proposals />
+  else if (ui.tab === 'proposals') page = <ProposalsHub />
   else if (ui.tab === 'business') page = api.canSeeBusiness(me) ? <Suspense fallback={null}><Business /></Suspense> : <Overview />
   else if (ui.tab === 'leads') page = canSeeProposals(me) ? <Leads /> : <Overview />
-  else if (ui.tab === 'documents') page = canSeeProposals(me) ? <Suspense fallback={<p className="note">Opening Documents…</p>}><Documents /></Suspense> : <Overview />
+  else if (ui.tab === 'documents') page = api.canSeeBusiness(me) ? <Suspense fallback={<p className="note">Opening Documents…</p>}><Documents /></Suspense> : <Overview />
   else if (ui.tab === 'clientList') page = canSeeProposals(me) ? <Clients /> : <Overview />
   else page = ui.teamSub === 'approvals' ? <Approvals /> : ui.teamSub === 'activity' ? <Activity /> : <People />
 
@@ -253,7 +261,7 @@ function App() {
             <div className="top-l">
               <div className="top-brand"><Logo className="tb-logo" /></div>
               <AnimatePresence mode="popLayout" initial={false}>
-                <motion.h1 key={title} className={'top-title' + (isWork(ui.tab) ? ' long' : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.22 }}>{title}</motion.h1>
+                <motion.h1 key={onInvoices ? 'Invoices' : title} className={'top-title' + (isWork(ui.tab) ? ' long' : '')} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }} transition={{ duration: 0.22 }}>{onInvoices ? 'Invoices' : title}</motion.h1>
               </AnimatePresence>
               <p className="top-date">{now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
             </div>
@@ -268,6 +276,7 @@ function App() {
                     <b>{me.full_name}</b><span>{me.role_title} · {me.email}</span>
                     <PhoneAppButtons />
                     <CalendarConnect compact />
+                    <button className="btn ghost" onClick={() => { setMenu(false); setTwoStep(true) }}>Two-step sign-in</button>
                     <button className="btn ghost" onClick={(e) => signOut(e.currentTarget)}><IconOut /> Sign out</button>
                   </motion.div>
                 )}
@@ -275,14 +284,20 @@ function App() {
             </div>
           </header>
 
-          {ui.tab === 'team' && ready && (
-            <div className="subnav" role="tablist" aria-label="Team pages">
+          {(ui.tab === 'team' || (ui.tab === 'attendance' && me.is_owner)) && ready && (
+            <div className={'subnav' + (me.is_owner ? ' four' : '')} role="tablist" aria-label="Team pages">
               {TEAM_SUBS.map(([k, label]) => (
-                <button key={k} role="tab" aria-selected={ui.teamSub === k} onClick={() => set({ teamSub: k, from: null }, true)}>
-                  {ui.teamSub === k && <motion.span layoutId="sub-pill" className="sub-pill" transition={SPRING} />}
+                <button key={k} role="tab" aria-selected={ui.tab === 'team' && ui.teamSub === k} onClick={() => set({ tab: 'team', teamSub: k, from: null }, true)}>
+                  {ui.tab === 'team' && ui.teamSub === k && <motion.span layoutId="sub-pill" className="sub-pill" transition={SPRING} />}
                   <span className="sub-l">{label}{k === 'approvals' && pending > 0 && <i className="sub-b">{pending}</i>}</span>
                 </button>
               ))}
+              {me.is_owner && (
+                <button role="tab" aria-selected={ui.tab === 'attendance'} onClick={() => set({ tab: 'attendance', attSub: 'today', from: null }, true)}>
+                  {ui.tab === 'attendance' && <motion.span layoutId="sub-pill" className="sub-pill" transition={SPRING} />}
+                  <span className="sub-l">Attendance{leavePending > 0 && <i className="sub-b">{leavePending}</i>}</span>
+                </button>
+              )}
             </div>
           )}
 
@@ -297,18 +312,18 @@ function App() {
             </div>
           )}
 
-          {ui.tab === 'attendance' && ready && (
+          {ui.tab === 'attendance' && !me.is_owner && ready && (
             <div className="subnav" role="tablist" aria-label="Attendance pages">
-              {(me.is_owner ? ATT_OWNER : ATT_TEAM).map(([k, label]) => (
+              {ATT_TEAM.map(([k, label]) => (
                 <button key={k} role="tab" aria-selected={ui.attSub === k} onClick={() => set({ attSub: k, from: null }, true)}>
                   {ui.attSub === k && <motion.span layoutId="sub-pill" className="sub-pill" transition={SPRING} />}
-                  <span className="sub-l">{label}{k === 'requests' && leavePending > 0 && <i className="sub-b">{leavePending}</i>}</span>
+                  <span className="sub-l">{label}</span>
                 </button>
               ))}
             </div>
           )}
 
-          <main id="app" ref={main} className={ui.tab === 'proposals' || ui.tab === 'documents' ? 'wide' : undefined}>
+          <main id="app" ref={main} className={(ui.tab === 'proposals' && !onInvoices) || ui.tab === 'documents' ? 'wide' : undefined}>
             {tasksErr && <p className="note" role="alert" style={{ marginBottom: 14, color: 'var(--bad)' }}>{tasksErr}</p>}
             {!ready ? <Skeleton /> : (
               <AnimatePresence mode="wait" initial={false}>
@@ -321,6 +336,7 @@ function App() {
           </main>
         </div>
 
+        {twoStep && <TwoStepSetup onClose={() => setTwoStep(false)} />}
         <AnimatePresence>
           {drawer && (
             <>
@@ -349,20 +365,22 @@ function App() {
 
 export default function Tracker() {
   const [me, setMe] = useState<Profile | null>(null)
+  const [ask, setAsk] = useState(false) // waiting for the two-step code
 
   useEffect(() => {
     document.title = 'Shaff Edits Work Tracker'
     const toLogin = () => goPage('login')
     // Signed out in another tab, or the session could not be refreshed.
     const { data } = api.sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') toLogin() })
-    api.currentProfile().then((p) => {
-      if (p && p.status === 'approved') setMe(p)
+    api.currentProfile().then(async (p) => {
+      if (p && p.status === 'approved') { api.setKeepDays(p); setAsk(await needsCode()); setMe(p) }
       else api.sb.auth.signOut().finally(toLogin)
     }).catch(toLogin)
     return () => data.subscription.unsubscribe()
   }, [])
 
   if (!me) return null
+  if (ask) return <TwoStepGate onDone={() => setAsk(false)} onOut={() => { api.sb.auth.signOut().finally(() => goPage('login')) }} />
   return (
     <MotionConfig reducedMotion="user">
       <StoreProvider me={me}><App /></StoreProvider>

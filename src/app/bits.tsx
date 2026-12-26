@@ -1,11 +1,13 @@
 // Small pieces used on several screens.
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Task } from '../types'
-import { CSTAT, fmt, ISTAT, isDone, joinNames, RM, STAT } from './lib'
+import { CSTAT, fmt, ISTAT, isDone, joinNames, labelColor, labelInk, labelText, RM, taskState } from './lib'
 import { useStore, type GoParams, type Tab } from './store'
 
-export function Pill({ s }: { s: string }) {
-  return <span className={'tag st' + STAT.indexOf(s)}>{s}</span>
+/** A task's Status, in its colour. */
+export function Pill({ t }: { t: Task }) {
+  const s = taskState(t)
+  return <span className="tag" style={{ background: labelColor(s), color: labelInk(s), boxShadow: 'inset 0 0 0 1px #0002' }}>{labelText(s)}</span>
 }
 
 /** Status tag for content (ideation or copywriting). */

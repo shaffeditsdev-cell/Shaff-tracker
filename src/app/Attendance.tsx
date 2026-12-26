@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import * as api from '../supa'
 import type { Profile } from '../types'
 import { clock, hm, hShort, isOff, monthGrid, STATUS_COLOR, summarize, ymd } from './attendanceData'
+import AttTabs from './AttTabs'
 import Calendar, { DayBar, leaveByDay, MonthNav, useMonth } from './Calendar'
 import { LEAVE_COLOR } from './Leave'
 import { useStore } from './store'
@@ -35,7 +36,7 @@ function useAttendance(from: string, to: string) {
   return { data, err }
 }
 
-const Setup = () => <section className="panel"><h2>Attendance is not switched on yet</h2><p className="sub">Run <b>supabase/06_attendance.sql</b> in the Supabase SQL Editor.</p></section>
+const Setup = () => <section className="panel"><AttTabs /><h2>Attendance is not switched on yet</h2><p className="sub">Run <b>supabase/06_attendance.sql</b> in the Supabase SQL Editor.</p></section>
 
 /** Approved/pending leave per person and day for a date range (owner sees everyone). */
 function useTeamLeave(from: string, to: string) {
@@ -64,6 +65,7 @@ export function TeamToday() {
   const notIn = rows.filter((r) => !r.d && leave.get(r.m.id)?.get(today)?.status !== 'Approved').length
   return (
     <section className="panel att-today">
+      <AttTabs />
       <h2>Today <span className="sub">{working} punched in · {notIn} not in yet</span></h2>
       {!data && !err ? <p className="empty">Loading…</p> : err ? <p className="empty">Could not load attendance. Check your connection.</p> : !rows.length ? <p className="empty">No approved teammates yet.</p> : (
         <div className="att-list">
@@ -80,6 +82,7 @@ export function TeamToday() {
                       : <span className="st-chip none">Not punched in</span>}
                 </span>
                 {d && <span className="att-times"><span className="sub">In</span> <b className="num">{clock(d.firstIn)}</b> · <span className="sub">Worked</span> <b className="num">{hm(d.worked)}</b>{d.away > 0 && <> · <span className="sub">Away</span> <b className="num">{hm(d.away)}</b></>}</span>}
+                {d && d.devices.length > 0 && <span className="sub">{d.devices.join(', ')}{d.missedOut && d.auto?.seen ? ' · last seen ' + clock(d.auto.seen) : ''}</span>}
                 {d && <div className="att-bar"><DayBar d={d} /></div>}
               </motion.div>
             )
@@ -108,6 +111,7 @@ export function TeamCalendars() {
   return (
     <>
       <section className="panel att-matrix">
+        <AttTabs />
         <div className="cal-head"><h2>Everyone's month</h2><MonthNav mo={mo} /></div>
         {!team.length ? <p className="empty">No approved teammates yet.</p> : (
           <div className="mx-wrap">

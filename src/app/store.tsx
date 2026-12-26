@@ -4,9 +4,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as api from '../supa'
 import type { AttendanceRow, StatusRow, WorkStatus } from '../supa'
 import type { Comment, CommentRow, ContentEntry, ContentKind, DirectoryEntry, Invite, Profile, Task, TaskRow } from '../types'
-import { copyFor, COPY_TO_TASK, CSTAT, iso, isDone, isoToOff, normStatus, SERV, STAT, stageOf, statusOfStage, TASK_TO_COPY, toast, tsToOff, useNewServices } from './lib'
+import { DELIVERY, POSTING, copyFor, COPY_TO_TASK, CSTAT, DROPPED, iso, isCopySignedOff, isDone, isoToOff, isSignedOff, normStatus, moveTo, SERV, STAT, stageOf, statesFor, statusOfStage, taskState, TASK_TO_COPY, toast, tsToOff, useNewServices } from './lib'
 import { canSeeProposals } from './proposalData'
-import { NO_CLIENT, parsePath, pathFor, type AttSub, type DocSub, type OvTab, type Tab, type TaskSub, type TeamSub } from './nav'
+import { NO_CLIENT, parsePath, pathFor, type AttSub, type BizSub, type DocSub, type OvTab, type Tab, type TaskSub, type TeamSub } from './nav'
 
 export type { AttSub, Tab, TaskSub, TeamSub }
 
@@ -32,6 +32,9 @@ export interface UI {
   leadId: number | null
   docId: number | null
   docSub: DocSub
+  bizSub: BizSub
+  bizAt: string
+  calFor: string
   ovTab: OvTab
   from: Tab | null
   /** 't12' or 'c34' while a just-created task/entry is still a draft (shows Cancel + Assign/Save). */
@@ -53,6 +56,14 @@ function loadC(): ContentEntry[] {
   return []
 }
 
+/** Finishing a task keeps what is known about delivery and posting (an empty box means finished before this was kept). */
+function handOver(was: Task, n: Task, delivered = false): Partial<TaskRow> {
+  if (!api.tasksHaveDelivery || !isDone(n) || isDone(was)) return {}
+  n.delivery = delivered ? DELIVERY[1] : n.delivery || DELIVERY[0]
+  n.posting = n.posting || POSTING[0]
+  return { delivery: n.delivery, posting: n.posting }
+}
+
 /** Teammates have My attendance + Leave; owner accounts have Today, Calendars and Leave requests. */
 function fixAtt(a: AttSub, owner: boolean): AttSub {
   if (owner) return a === 'calendars' || a === 'requests' ? a : 'today'
@@ -71,7 +82,8 @@ function useStoreValue(me: Profile) {
   // Where you are comes from the address bar (/tasks/12, /team/activity, ...).
   const start = parsePath()
   if (start.tab === 'team' && !full) start.tab = 'overview'
-  if ((start.tab === 'proposals' || start.tab === 'clientList' || start.tab === 'leads' || start.tab === 'documents') && !canSeeProposals(me)) start.tab = 'overview'
+  if ((start.tab === 'proposals' || start.tab === 'clientList' || start.tab === 'leads') && !canSeeProposals(me)) start.tab = 'overview'
+  if (start.tab === 'documents' && !api.canSeeBusiness(me)) start.tab = 'overview'
   start.attSub = fixAtt(start.attSub, me.is_owner)
   if (start.ovTab === 'team' && !full) start.ovTab = 'today'
   if ((start.taskSub === 'load' || start.taskSub === 'perf') && !full) start.taskSub = 'list'
@@ -84,12 +96,13 @@ function useStoreValue(me: Profile) {
   useEffect(() => {
     const path = pathFor(ui)
     if (path !== window.location.pathname) history.pushState(null, '', path + window.location.search)
-  }, [ui.tab, ui.taskEdit, ui.editId, ui.cDiv, ui.teamSub, ui.attSub, ui.taskSub, ui.propId, ui.cliId, ui.leadId, ui.docId, ui.docSub, ui.cClient, ui.fClient, ui.ovTab]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ui.tab, ui.taskEdit, ui.editId, ui.cDiv, ui.teamSub, ui.attSub, ui.taskSub, ui.propId, ui.cliId, ui.leadId, ui.docId, ui.docSub, ui.bizSub, ui.bizAt, ui.cClient, ui.fClient, ui.calFor, ui.ovTab]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const pop = () => setUI((s) => {
       const p = parsePath()
       if (p.tab === 'team' && !full) p.tab = 'overview'
-      if ((p.tab === 'proposals' || p.tab === 'clientList' || p.tab === 'leads' || p.tab === 'documents') && !canSeeProposals(me)) p.tab = 'overview'
+      if ((p.tab === 'proposals' || p.tab === 'clientList' || p.tab === 'leads') && !canSeeProposals(me)) p.tab = 'overview'
+      if (p.tab === 'documents' && !api.canSeeBusiness(me)) p.tab = 'overview'
       p.attSub = fixAtt(p.attSub, me.is_owner)
       if (p.ovTab === 'team' && !full) p.ovTab = 'today'
       if ((p.taskSub === 'load' || p.taskSub === 'perf') && !full) p.taskSub = 'list'
@@ -160,7 +173,7 @@ function useStoreValue(me: Profile) {
     roles: [r.assignee_role, ...(r.co_roles || [])].filter((x): x is string => !!x), created_by: r.created_by, status: r.status, notes: r.notes || '', comments: [],
     due: isoToOff(r.due), done: r.done_on ? isoToOff(r.done_on) : null, created: tsToOff(r.created_at), cadence: r.cadence,
     time: (r.due_time || '').slice(0, 5), reminder: r.reminder_minutes ?? 30,
-    stage: r.stage || '', contentId: r.content_id ?? null, label: r.label || '', createdAt: r.created_at,
+    stage: r.stage || '', contentId: r.content_id ?? null, label: r.label || '', delivery: r.delivery || '', posting: r.posting || '', createdAt: r.created_at,
   }), [])
 
   const loadTasks = useCallback(async () => {
@@ -214,6 +227,7 @@ function useStoreValue(me: Profile) {
 
   // Edits are batched per task and sent shortly after you stop typing.
   const tasksRef = useRef<Task[]>([])
+  const reloadRef = useRef<() => void>(() => {})
   const linkRef = useRef<{ fromTask: (t: Task, status: string) => void; fromCopy: (copyId: number, status: string) => void }>({ fromTask: () => {}, fromCopy: () => {} })
   const pending = useRef<Record<number, Partial<TaskRow>>>({})
   const timer = useRef<number | undefined>(undefined)
@@ -226,8 +240,11 @@ function useStoreValue(me: Profile) {
         await api.updateTask(+id, batch[+id])
         setSaved((n) => n + 1)
         syncSoon('task', +id)
-      } catch {
-        toast('Could not save your change. Check your connection and try again.')
+      } catch (e) {
+        // The database says why when a rule stops the change.
+        const why = String((e as Error)?.message || '')
+        toast(why.startsWith('Only ') ? why + '.' : 'Could not save your change. Check your connection and try again.')
+        if (why.startsWith('Only ')) reloadRef.current()
       }
     }
   }, [])
@@ -236,6 +253,7 @@ function useStoreValue(me: Profile) {
     clearTimeout(timer.current)
     timer.current = window.setTimeout(flushT, 500)
   }, [flushT])
+  reloadRef.current = () => { loadTasks() }
   const hasPending = () => Object.keys(pending.current).length > 0
 
   // Content: in the database (07_content.sql), or in this browser until that is set up.
@@ -330,6 +348,9 @@ function useStoreValue(me: Profile) {
   const canEditT = useCallback((t: Task) =>
     ui.viewer === 'Owner' || t.owner_ids.includes(me.id) || t.created_by === me.id || t.roles.includes(me.role_title), [ui.viewer, me])
 
+  /** Can sign it off, move its due date or drop it: people who assign work, or whoever added the task. */
+  const canReviewT = useCallback((t: Task) => assigner || t.created_by === me.id, [assigner, me.id])
+
   const set = useCallback((p: Partial<UI>, animate = false) => {
     setUI((s) => ({ ...s, ...p, ...(p.tab === 'clients' && !calOwner ? { tab: s.tab } : {}), anim: animate ? s.anim + 1 : s.anim }))
   }, [calOwner])
@@ -359,6 +380,8 @@ function useStoreValue(me: Profile) {
     setTasks((list) => list.map((t) => {
       if (t.id !== ui.taskEdit || !canEditT(t)) return t
       const n = { ...t }
+      const nextStatus = f === 'stage' ? statusOfStage(n.service, v) || n.status : f === 'status' ? v : n.status
+      if (!canReviewT(t) && (f === 'due' || f === 'time' || f === 'delivery' || (nextStatus !== t.status && (t.label === DROPPED || isSignedOff(nextStatus) || isSignedOff(t.status))) || (f === 'label' && [v, t.label].includes(DROPPED)))) return t
       let patch: Partial<TaskRow>
       if (f === 'due') {
         if (!v) return t
@@ -369,8 +392,9 @@ function useStoreValue(me: Profile) {
         if (f === 'stage') { n.stage = v; n.status = statusOfStage(n.service, v) || n.status } else { n.status = v; n.stage = stageOf(n) }
         n.done = isDone(n) ? 0 : null
         patch = { status: n.status, done_on: n.done == null ? null : iso(n.done), ...(api.tasksHaveStage ? { stage: n.stage || null } : {}) }
-        // A new status replaces the old label (Needs attention, Next in line, ...).
+        // Moving on replaces Needs attention, Next in line and the like.
         if (api.tasksHaveLabel && n.label) { n.label = ''; patch.label = '' }
+        Object.assign(patch, handOver(t, n))
         linkRef.current.fromTask(n, n.status)
       } else if (f === 'service') {
         n.service = v
@@ -389,7 +413,7 @@ function useStoreValue(me: Profile) {
       queueT(n.id, patch)
       return n
     }))
-  }, [ui.taskEdit, canEditT, queueT])
+  }, [ui.taskEdit, canEditT, canReviewT, queueT])
 
   /** Tick or untick a person (by id) or a role on the open task. Until 28a has been run, a tick replaces the last one. */
   const pickWho = useCallback((kind: 'person' | 'role', v: string) => {
@@ -423,21 +447,39 @@ function useStoreValue(me: Profile) {
   const waitsForMe = useCallback((t: Task) => t.roles.includes(me.role_title) && !t.owner_ids.includes(me.id)
     && (api.tasksHaveTeam ? !t.owner_ids.some((id) => names.roleById[id] === me.role_title) : !t.owner_ids.length), [me, names])
 
-  /** Change a task's status from the list. */
+  /** Pick a task's Status (lib.STATES): status, label, stage and finish date are saved together. */
+  const setTState = useCallback((id: number, name: string, delivered = false) => {
+    setTasks((list) => list.map((t) => {
+      if (t.id !== id || !canEditT(t) || name === taskState(t)) return t
+      const signs = canReviewT(t)
+      if (!statesFor(t, signs).includes(name)) return t
+      const to = moveTo(t, name), n = { ...t, ...to }, moved = to.status !== t.status
+      if (moved) { n.stage = stageOf(n); n.done = isDone(n) ? 0 : null }
+      queueT(id, {
+        ...(moved ? { status: n.status, done_on: n.done == null ? null : iso(n.done), ...(api.tasksHaveStage ? { stage: n.stage || null } : {}) } : {}),
+        ...(api.tasksHaveLabel ? { label: n.label } : {}),
+        ...handOver(t, n, delivered),
+      })
+      if (moved) linkRef.current.fromTask(n, n.status)
+      return n
+    }))
+  }, [canEditT, canReviewT, queueT])
+
+  /** Move a task along with its copy (or its saved status only). */
   const setStatus = useCallback((id: number, status: string, quiet = false) => {
     setTasks((list) => list.map((t) => {
-      if (t.id !== id || !canEditT(t)) return t
+      if (t.id !== id || !canEditT(t) || (!canReviewT(t) && t.status !== status && (t.label === DROPPED || isSignedOff(status) || isSignedOff(t.status)))) return t
       const n = { ...t, status }
       // A new status replaces the old label, as in setTField.
       const clear = api.tasksHaveLabel && !!t.label && t.status !== status
       if (clear) n.label = ''
       n.stage = stageOf(n)
       n.done = isDone(n) ? 0 : null
-      queueT(id, { status, done_on: n.done == null ? null : iso(n.done), ...(api.tasksHaveStage ? { stage: n.stage || null } : {}), ...(clear ? { label: '' } : {}) })
+      queueT(id, { status, done_on: n.done == null ? null : iso(n.done), ...(api.tasksHaveStage ? { stage: n.stage || null } : {}), ...(clear ? { label: '' } : {}), ...handOver(t, n, isDone(n)) }) // its copy was sent to the client
       if (!quiet) linkRef.current.fromTask(n, status)
       return n
     }))
-  }, [canEditT, queueT])
+  }, [canEditT, canReviewT, queueT])
 
   // A "Write copy" task and its copy always show the same stage (lib.COPY_TO_TASK): changing one changes the other.
   tasksRef.current = rawTasks
@@ -445,7 +487,7 @@ function useStoreValue(me: Profile) {
     fromTask: (t, status) => {
       const cp = copyFor(t, contentRef.current)
       const want = TASK_TO_COPY[status]
-      if (cp && want && cp.status !== want && canEditC) patchC(cp.id, { status: want }, true)
+      if (cp && want && cp.status !== want && canEditC && (assigner || !(isCopySignedOff(want) || isCopySignedOff(cp.status)))) patchC(cp.id, { status: want }, true)
     },
     fromCopy: (copyId, status) => {
       const want = COPY_TO_TASK[status]
@@ -618,6 +660,7 @@ function useStoreValue(me: Profile) {
   }, [me.is_owner])
   const leaveChanged = useCallback(() => { setLeaveTick((t) => t + 1); loadLeavePending() }, [loadLeavePending])
 
+  const refreshAtt = useCallback(() => setAttTick((t) => t + 1), [])
   const punchAction = useCallback(async (what: 'in' | 'out' | WorkStatus) => {
     if (what === 'in') await api.punchIn()
     else if (what === 'out') await api.punchOut()
@@ -629,11 +672,11 @@ function useStoreValue(me: Profile) {
   return {
     me, full, assigner, calOwner, ownerName, ui, set, go, resetFilters,
     closeEditor, flushT, flushC, names, cal, loadCal, syncSoon,
-    tasks, tasksErr, loadTasks, canEditT, setTField, pickWho, waitsForMe, setStatus, newTask, assignTask, claimTask, removeTask, postComment, removeComment, hasPending,
+    tasks, tasksErr, loadTasks, canEditT, canReviewT, setTField, pickWho, waitsForMe, setTState, newTask, assignTask, claimTask, removeTask, postComment, removeComment, hasPending,
     content, statusLog, setCField, loadContent, createC, patchC, removeC, canEditC, cMode,
     members, membersErr, invites, refreshMembers, setDirectory,
     PEOPLE, saved,
-    punch, loadPunch, punchAction, attTick,
+    punch, loadPunch, punchAction, attTick, refreshAtt,
     leavePending, loadLeavePending, leaveTick, leaveChanged,
   }
 }

@@ -1,4 +1,4 @@
-// Documents (Founder and Developer): Shaff Edits HR letters, made from the original PDFs.
+// Documents (hi@ and adhi@ only): Shaff Edits HR letters, made from the original PDFs.
 // Dashboard → pick a template → edit fields, wording, salary and signatures with a live preview →
 // save the draft → download a real, selectable-text PDF that looks like the original.
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
@@ -6,7 +6,7 @@ import { useIsPresent } from 'motion/react'
 import '../styles/documents.css'
 import { toast } from '../app/lib'
 import { useStore } from '../app/store'
-import { addDoc, DEFAULT_SETTINGS, deleteDoc, docsMode, loadAll, saveDoc, saveSettings, type DocFields, type HrDoc, type Settings } from './docData'
+import { addDoc, canLock, DEFAULT_SETTINGS, deleteDoc, docsMode, loadAll, lockDoc, saveDoc, saveSettings, type DocFields, type HrDoc, type Settings } from './docData'
 import { layout, loadFonts, type Fonts, type Page } from './engine'
 import { autoSalary, blankSalary, grossA, inr, SALARY_KEYS, totalB, totalCTC, type Salary, type SalaryKey } from './money'
 import { emptyCount, FIELD, GROUPS, resolve, usedFields, type Block, type FieldDef, type Sig, type Values } from './model'
@@ -50,6 +50,7 @@ function makeDoc(t: Template, settings: Settings, docs: HrDoc[], base?: HrDoc, f
   values.doc_date = todayIso()
   const data = base ? clone(base.data) : { values, blocks: clone(t.blocks), salary: blankSalary(), sigs: {} }
   data.values = values
+  delete data.company // a new letter uses today's letterhead
   if (forNewPerson) { data.salary = blankSalary(); data.sigs = { company: data.sigs.company } }
   return fieldsOf(t, data)
 }
@@ -71,7 +72,7 @@ function fileName(d: HrDoc) {
 function pagesFor(fonts: Fonts, d: HrDoc, s: Settings): Page[] {
   const t = TEMPLATE[d.template]
   return layout(fonts, {
-    blocks: d.data.blocks, r: resolve(d.data.values, d.data.salary), footer: t.footer, company: s.company,
+    blocks: d.data.blocks, r: resolve(d.data.values, d.data.salary), footer: t.footer, company: d.data.company || s.company,
     sigs: { company: d.data.sigs.company || s.signature || undefined, employee: d.data.sigs.employee },
   })
 }
@@ -151,7 +152,8 @@ export default function Documents() {
     } catch (e) { toast('Could not create it: ' + ((e as Error)?.message || 'try again.')) }
   }
   async function remove(d: HrDoc) {
-    if (!confirm(`Delete "${d.title}"?\n\nThis cannot be undone.`)) return
+    if (d.locked_at) { toast('This letter is final, so it cannot be deleted.'); return }
+    if (!confirm(`Delete "${d.title}"?`)) return
     try {
       await deleteDoc(d.id)
       setDocs((x) => (x || []).filter((y) => y.id !== d.id))
@@ -280,7 +282,7 @@ function DocTable({ docs, actions }: { docs: HrDoc[]; actions: Actions }) {
         <div key={d.id} className="dz-tr" role="row">
           <button className="dz-who" role="cell" onClick={() => actions.open(d)}>
             <span className="dz-file"><Ic d={I.doc} s={17} /></span>
-            <span><b>{d.employee || 'No name yet'}</b><small>{d.designation || '—'}</small></span>
+            <span><b>{d.employee || 'No name yet'}</b><small>{d.designation || '—'}{d.locked_at ? ' · Final' : ''}</small></span>
           </button>
           <span role="cell" className="dz-type">{TEMPLATE[d.template].name}</span>
           <span role="cell" className="dz-ref">{d.reference}</span>
@@ -291,7 +293,7 @@ function DocTable({ docs, actions }: { docs: HrDoc[]; actions: Actions }) {
               onClick={async () => { setBusy(d.id); await actions.download(d); setBusy(null) }}><Ic d={I.down} /></button>
             <button title="Duplicate" aria-label={'Duplicate ' + d.title} onClick={() => actions.duplicate(d)}><Ic d={I.copy} /></button>
             <button title="Same document for another employee" aria-label={'New ' + TEMPLATE[d.template].name + ' for another employee'} onClick={() => actions.another(d)}><Ic d={I.person} /></button>
-            <button title="Delete" aria-label={'Delete ' + d.title} className="dz-del" onClick={() => actions.remove(d)}><Ic d={I.trash} /></button>
+            <button title="Delete" disabled={!!d.locked_at} aria-label={'Delete ' + d.title} className="dz-del" onClick={() => actions.remove(d)}><Ic d={I.trash} /></button>
           </span>
         </div>
       ))}
@@ -436,6 +438,7 @@ function Editor({ start, settings, fonts, onBack, onSaved, actions }: {
   start: HrDoc; settings: Settings; fonts: Fonts; onBack(): void; onSaved(d: HrDoc): void; actions: Actions
 }) {
   const t = TEMPLATE[start.template]
+  const { me } = useStore()
   const [doc, setDoc] = useState<HrDoc>(start)
   const [saved, setSaved] = useState(JSON.stringify(start.data))
   const [state, setState] = useState<'saved' | 'saving' | 'dirty' | 'error'>('saved')
@@ -443,7 +446,8 @@ function Editor({ start, settings, fonts, onBack, onSaved, actions }: {
   const [view, setView] = useState<'edit' | 'preview'>('edit')
   const [menu, setMenu] = useState(false)
   const [busy, setBusy] = useState(false)
-  const dirty = JSON.stringify(doc.data) !== saved
+  const final = !!doc.locked_at
+  const dirty = !final && JSON.stringify(doc.data) !== saved
   const hasSalary = doc.data.blocks.some((b) => b.t === 'salary')
 
   // keep the latest copy for autosave / leaving the page
@@ -452,6 +456,7 @@ function Editor({ start, settings, fonts, onBack, onSaved, actions }: {
 
   const save = useCallback(async (quiet: boolean) => {
     const cur = ref.current
+    if (cur.locked_at) return
     const f = fieldsOf(t, cur.data)
     setState('saving')
     try {
@@ -481,7 +486,23 @@ function Editor({ start, settings, fonts, onBack, onSaved, actions }: {
     return () => window.removeEventListener('beforeunload', warn)
   }, [saved])
 
-  const setData = (fn: (d: HrDoc['data']) => HrDoc['data']) => setDoc((x) => ({ ...x, data: fn(x.data) }))
+  const setData = (fn: (d: HrDoc['data']) => HrDoc['data']) => setDoc((x) => (x.locked_at ? x : { ...x, data: fn(x.data) }))
+  /** Final: the signature and letterhead in use today are kept with the letter, then nothing can change. */
+  async function lock(on: boolean) {
+    if (on && !confirm('Make this letter final?\n\nIt can no longer be edited or deleted. To change something later, duplicate it.')) return
+    setBusy(true)
+    try {
+      if (on) {
+        const cur = ref.current
+        const data = { ...cur.data, company: settings.company, sigs: { ...cur.data.sigs, company: cur.data.sigs.company || settings.signature || undefined } }
+        await saveDoc(cur.id, fieldsOf(t, data))
+      }
+      const n = await lockDoc(ref.current.id, on)
+      setDoc(n); setSaved(JSON.stringify(n.data)); onSaved(n); setState('saved')
+      toast(on ? 'This letter is final.' : 'This letter can be edited again.')
+    } catch (e) { toast('Could not do that: ' + ((e as Error)?.message || 'try again.')) }
+    setBusy(false)
+  }
   const setVal = (k: string, v: string) => setData((d) => ({ ...d, values: { ...d.values, [k]: v } }))
 
   const deferred = useDeferredValue(doc)
@@ -517,7 +538,7 @@ function Editor({ start, settings, fonts, onBack, onSaved, actions }: {
         <button className="icon-btn dz-back" aria-label="Back to saved documents" onClick={() => { if (dirty) save(true); onBack() }}><Ic d={I.left} /></button>
         <div className="dz-bar-t">
           <h2>{fieldsOf(t, doc.data).title}</h2>
-          <p>{t.name} · Draft · <span className={state === 'error' ? 'bad' : ''}>{statusText}</span>{left ? ` · ${left} field${left > 1 ? 's' : ''} to fill` : ' · Every field filled'}</p>
+          <p>{t.name} · {final ? 'Final' : 'Draft'} · <span className={state === 'error' ? 'bad' : ''}>{statusText}</span>{left ? ` · ${left} field${left > 1 ? 's' : ''} to fill` : ' · Every field filled'}</p>
         </div>
         <div className="dz-bar-r">
           <div className="dz-more">
@@ -526,8 +547,10 @@ function Editor({ start, settings, fonts, onBack, onSaved, actions }: {
               <div className="dz-pick dz-menu" role="menu" onClick={() => setMenu(false)}>
                 <button role="menuitem" onClick={() => actions.duplicate(ref.current)}><b>Duplicate</b><span>Same document, next reference number</span></button>
                 <button role="menuitem" onClick={() => actions.another(ref.current)}><b>New for another employee</b><span>Keeps your wording, clears the person's details</span></button>
-                <button role="menuitem" onClick={() => { if (confirm('Put back the original wording of every paragraph? Field values, salary and signatures stay.')) setData((d) => ({ ...d, blocks: clone(t.blocks) })) }}><b>Reset wording</b><span>Back to the original template text</span></button>
-                <button role="menuitem" className="dz-danger" onClick={() => actions.remove(ref.current)}><b>Delete document</b><span>Cannot be undone</span></button>
+                {canLock && docsMode() === 'db' && !final && <button role="menuitem" onClick={() => lock(true)}><b>Make final</b><span>Locks the letter so nobody can change it</span></button>}
+                {final && me.is_owner && <button role="menuitem" onClick={() => lock(false)}><b>Unlock</b><span>Founder only: allow changes again</span></button>}
+                <button role="menuitem" disabled={final} onClick={() => { if (confirm('Put back the original wording of every paragraph? Field values, salary and signatures stay.')) setData((d) => ({ ...d, blocks: clone(t.blocks) })) }}><b>Reset wording</b><span>Back to the original template text</span></button>
+                <button role="menuitem" className="dz-danger" disabled={final} onClick={() => actions.remove(ref.current)}><b>Delete document</b><span>{final ? 'Final letters are kept' : 'Removes this draft'}</span></button>
               </div>
             )}
           </div>
@@ -548,12 +571,13 @@ function Editor({ start, settings, fonts, onBack, onSaved, actions }: {
               <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{l}</button>
             ))}
           </div>
-          <div className="dz-pane">
+          {final && <p className="note">This letter is final. Duplicate it from the ••• menu to make changes.</p>}
+          <fieldset className="dz-pane" style={{ border: 0, margin: 0, minWidth: 0 }} disabled={final}>
             {tab === 'details' && <DetailsTab doc={doc} hasSalary={hasSalary} setVal={setVal} />}
             {tab === 'text' && <TextTab blocks={doc.data.blocks} onChange={(blocks) => setData((d) => ({ ...d, blocks }))} />}
             {tab === 'salary' && <SalaryTab doc={doc} setVal={setVal} setSalary={(s) => setData((d) => ({ ...d, salary: s }))} />}
             {tab === 'signatures' && <SignTab doc={doc} settings={settings} setVal={setVal} setSigs={(s) => setData((d) => ({ ...d, sigs: s }))} />}
-          </div>
+          </fieldset>
         </section>
         <PreviewPane pages={pages} title={fieldsOf(t, doc.data).title} onField={focusField} />
       </div>

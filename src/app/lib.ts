@@ -81,7 +81,7 @@ export function stageOf(t: { service: string; status: string; stage?: string }):
   return t.status === S ? p.stages[p.stages.length - 1][0] : p.stages[Math.max(0, p.stages.length - 2)][0]
 }
 export const FORMATS = ['Reel', 'Carousel', 'Static', 'Story']
-/** Colour labels for tasks, ideas and copy (separate from Status). */
+/** Colour labels of ideas and copy. A task has no label of its own: these are part of its one Status (STATES). */
 export const LABELS: Array<{ name: string; color: string }> = [
   { name: "Let's drop this", color: '#b4bccb' },
   { name: 'Completed', color: '#adfe04' },
@@ -92,10 +92,18 @@ export const LABELS: Array<{ name: string; color: string }> = [
   { name: 'To be uploaded', color: '#3ff0c0' },
   { name: 'Deliverables', color: '#00dcf5' }, // shown as "Delivered" (labelText); saved entries keep this name
 ]
+/** A task's one Status, in the order of the picker. Saved as status + label (see taskState and moveTo). */
+export const STATES: Array<{ name: string; color: string }> = [
+  { name: 'To do', color: '#ffffff' },
+  LABELS[2], // Work in progress
+  { name: 'In review', color: '#ff9f43' },
+  { name: 'Approved', color: '#1fbf6b' },
+  ...LABELS.filter((l) => !['Work in progress', 'To be uploaded', 'Deliverables'].includes(l.name)),
+]
 export const labelText = (name: string) => (name === 'Deliverables' ? 'Delivered' : name)
 /** Text colour that reads on a label's colour. */
 export const labelInk = (name: string) => (name === 'Work in progress' ? '#fff' : '#0a0a0a')
-export const labelColor = (name: string) => LABELS.find((l) => l.name === name)?.color || ''
+export const labelColor = (name: string) => [...STATES, ...LABELS].find((l) => l.name === name)?.color || ''
 export const PLAT = ['Instagram', 'YouTube', 'Facebook', 'LinkedIn', 'Website', 'Meta Ads', 'Google Ads', 'SEO']
 export const TEMPLATE: Record<string, string> = {
   Reel: 'HOOK (0-3s):\n\nSCENES:\n\nVOICEOVER / ON-SCREEN TEXT:\n\nCAPTION:\n\nHASHTAGS:\n\nCTA:',
@@ -144,9 +152,59 @@ export function fmtD(x: string): string {
   return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-export const isDone = (t: Task) => t.status === STAT[4]
+/** The label that means a task is no longer wanted. */
+export const DROPPED = "Let's drop this"
+export const isDone = (t: Pick<Task, 'status'>) => t.status === STAT[4]
+/** Statuses that sign work off. Only whoever gave the task (or assigns work) may set or undo them. */
+export const isSignedOff = (status: string) => status === STAT[3] || status === STAT[4]
+export const isCopySignedOff = (status: string) => status === CSTAT[3] || status === CSTAT[4]
+/** Labels that say more about open work; every other one follows from the saved status. */
+const OPEN_LABELS = ['Needs attention', 'Carried forward', 'Next in line']
+/** The one Status a task shows. Its saved status decides review, approval and done; the saved label adds the rest.
+ *  Older tasks saved as Delivered or To be uploaded show their status here, and the rest in Delivery and Posting status. */
+export function taskState(t: Pick<Task, 'status' | 'label'>): string {
+  if (t.label === DROPPED) return DROPPED
+  if (t.status === STAT[4]) return 'Completed'
+  if (t.status === STAT[2] || t.status === STAT[3]) return t.status
+  return OPEN_LABELS.includes(t.label) ? t.label : stateName(t.status)
+}
+/** The Status name of a saved status. */
+export const stateName = (status: string) => (status === STAT[1] ? 'Work in progress' : status === STAT[4] ? 'Completed' : status)
+/** What to save when a Status is picked. */
+export function moveTo(t: Pick<Task, 'status'>, name: string): { status: string; label: string } {
+  const early = t.status === STAT[0] || t.status === STAT[1]
+  switch (name) {
+    case 'Work in progress': return { status: STAT[1], label: '' }
+    case STAT[2]: case STAT[3]: return { status: name, label: '' }
+    case 'Completed': return { status: STAT[4], label: '' }
+    case DROPPED: return { status: isSignedOff(t.status) ? STAT[0] : t.status, label: DROPPED }
+    case 'Needs attention': return { status: early ? t.status : STAT[1], label: name }
+    case 'Carried forward': case 'Next in line': return { status: early ? t.status : STAT[0], label: name }
+    default: return { status: STAT[0], label: '' }
+  }
+}
+/** The Statuses this person can pick. Anyone on the task can complete it; only whoever gave it approves, drops or reopens it. */
+export function statesFor(t: Pick<Task, 'status' | 'label'>, signs: boolean): string[] {
+  const now = taskState(t), all = STATES.map((s) => s.name)
+  if (signs) return all
+  if (t.status === STAT[4] || now === DROPPED) return [now]
+  if (t.status === STAT[3]) return [STAT[3], 'Completed']
+  return all.filter((n) => n !== STAT[3] && n !== DROPPED)
+}
+
+/** Does the client have it, and is it posted? Only for work that is handed over and posted. */
+export const DELIVERY = ['Not delivered', 'Delivered to client']
+export const POSTING = ['Not posted', 'Posted', 'Not for posting']
+export const hasDelivery = (service: string) => ['Content', 'Design', 'Video'].includes(service)
+/** Work finished before these two existed was saved as "Shared with client", so it counts as delivered. */
+export const deliveryOf = (t: Pick<Task, 'status' | 'delivery'>) => t.delivery || DELIVERY[isDone(t) ? 1 : 0]
+/** '' = finished before this was kept, so nobody knows. */
+export const postingOf = (t: Pick<Task, 'status' | 'label' | 'posting'>) => t.posting || (isDone(t) && t.label !== 'To be uploaded' ? '' : POSTING[0])
+/** A stage as shown: for these services the last one says the work is finished; Delivery status says who has it. */
+export const stageText = (service: string, stage: string) => (stage === 'Delivered' && hasDelivery(service) ? 'Completed' : stage)
+
 /** Past due and still wanted (a task labelled Let's drop this is never overdue). */
-export const isLate = (t: Task) => t.label !== "Let's drop this" && !isDone(t) && t.due < 0
+export const isLate = (t: Task) => t.label !== DROPPED && !isDone(t) && t.due < 0
 
 export function stats(list: Task[]) {
   const done = list.filter(isDone)
@@ -192,14 +250,15 @@ export const joinNames = (l: string[]) => (l.length < 2 ? l[0] || '' : l.slice(0
 export const whoText = (t: Task) => joinNames(t.owners.length ? t.owners : t.roles)
 
 export function cheer(st: string, who: string): string {
-  if (st === 'Shared with client' || st === 'Sent to client') return 'Shared with the client. Great work' + (who ? ', ' + who : '') + '!'
+  if (st === DELIVERY[1] || st === 'Sent to client') return 'Shared with the client. Great work' + (who ? ', ' + who : '') + '!'
+  if (st === 'Posted') return 'Posted. Nice one.'
   if (st === 'Finalized') return 'Idea finalized. Copywriting is open now!'
-  if (st === 'Completed') return 'Copy completed. Great work' + (who ? ', ' + who : '') + '!'
+  if (st === 'Completed') return 'Completed. Great work' + (who ? ', ' + who : '') + '!'
   if (st === 'Under review') return 'Sent for review. Nice one.'
   if (st === 'Revisions') return 'Back for revisions. Almost there.'
   if (st === 'To write') return 'Added to the writing queue.'
   if (st === 'Approved') return 'Approved. Ready to go to the client.'
-  if (st === 'In progress' || st === 'Writing') return "Started. Let's go!"
+  if (st === 'Work in progress' || st === 'Writing') return "Started. Let's go!"
   if (st === 'In review') return 'Sent for review. Nice one.'
   return 'Status updated.'
 }

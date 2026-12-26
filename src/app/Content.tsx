@@ -6,7 +6,7 @@ import type { ContentEntry } from '../types'
 import { ClientInput, SavedFlash } from './bits'
 import { codeMonth, isAutoTitle, nextCode } from './contentCode'
 import * as api from '../supa'
-import { burstAt, cheer, COPY_DONE, CSTAT, fmtD, FORMATS, IDEA_DONE, iso, ISTAT, labelColor, LABELS, labelText, PLAT, TEMPLATE, toast, words } from './lib'
+import { burstAt, cheer, COPY_DONE, CSTAT, fmtD, FORMATS, IDEA_DONE, iso, isCopySignedOff, ISTAT, labelColor, LABELS, labelText, PLAT, TEMPLATE, toast, words } from './lib'
 import { DriveAttachments } from './Drive'
 import { NO_CLIENT } from './nav'
 import { useClients, useStore } from './store'
@@ -208,14 +208,14 @@ function ContentEditor({ c }: { c: ContentEntry }) {
                 {LABELS.map((l) => <option key={l.name} value={l.name}>{labelText(l.name)}</option>)}
               </select>
             </span></label>
-          <label>Status<select value={c.status} onChange={(e) => {
+          <label>Status<select value={c.status} disabled={!isI && !assigner && isCopySignedOff(c.status)} onChange={(e) => {
             const v = e.target.value, el = e.target
             if (isI && v === IDEA_DONE) { finalize(el); return }
             setCField('status', v)
             toast(cheer(v, c.author))
             // Its "Write copy" task follows this stage (store.tsx keeps the two in step).
             if (v === COPY_DONE) burstAt(el)
-          }}>{(ISTAT.concat(CSTAT).includes(c.status) ? [] : [c.status]).concat(isI ? ISTAT : CSTAT).map((x) => <option key={x}>{x}</option>)}</select></label>
+          }}>{(ISTAT.concat(CSTAT).includes(c.status) ? [] : [c.status]).concat(isI ? ISTAT : CSTAT.filter((x) => assigner || x === c.status || !isCopySignedOff(x))).map((x) => <option key={x}>{x}</option>)}</select></label>
         </div>
         <label>{isI ? 'Ideas, hooks and angles' : 'Final copy'}
           <textarea value={c.body} placeholder={isI ? 'Write ideas, hooks, angles and notes here.' : 'Write the final copy here.'} onChange={(e) => setCField('body', e.target.value)} />

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react'
 import * as api from '../supa'
 import { LEAVE_TYPES, type LeaveRow, type LeaveType } from '../supa'
 import { ymd } from './attendanceData'
+import AttTabs from './AttTabs'
 import { ago, burstAt, toast } from './lib'
 import { useStore } from './store'
 
@@ -24,8 +25,9 @@ export const fmtDay = (s: string) => new Date(s + 'T00:00').toLocaleDateString('
 export const fmtRange = (a: string, b: string) => (a === b ? fmtDay(a) : fmtDay(a) + ' – ' + fmtDay(b))
 const errText = (e: unknown) => {
   const m = String((e as Error)?.message || '')
-  if (/leave_requests|schema cache|does not exist|request_leave/i.test(m) && !/already|past|Founder/i.test(m)) return 'Leave is not switched on yet. Ask the Web Developer to run supabase/08_leave.sql.'
-  if (/already have leave/i.test(m)) return 'You already have leave on some of these dates.'
+  if (/leave_requests|schema cache|does not exist|request_leave/i.test(m) && !/already|past|Founder|^Only/i.test(m)) return 'Leave is not switched on yet. Ask the Web Developer to run supabase/08_leave.sql.'
+  if (/already have leave/i.test(m)) return (/^They/.test(m) ? 'They' : 'You') + ' already have leave on some of these dates.'
+  if (/^This leave has started/.test(m)) return m + '.'
   if (/too far in the past/i.test(m)) return 'The start date is too far in the past.'
   if (/already decided/i.test(m)) return 'This request was already decided or withdrawn.'
   return 'Could not send it. Check your connection and try again.'
@@ -33,6 +35,32 @@ const errText = (e: unknown) => {
 
 export function StatusChip({ s }: { s: LeaveRow['status'] }) {
   return <span className={'lv-chip ' + s.toLowerCase()}>{s === 'Pending' ? 'Waiting for approval' : s}</span>
+}
+
+/** Approved working days that fall in a year (leave over New Year counts in both). */
+function daysInYear(rows: LeaveRow[], year: string): number {
+  const a = year + '-01-01', b = year + '-12-31'
+  return rows.filter((r) => r.status === 'Approved' && r.start_date <= b && r.end_date >= a)
+    .reduce((n, r) => n + leaveDays(r.start_date < a ? a : r.start_date, r.end_date > b ? b : r.end_date), 0)
+}
+/** Leave days allowed a year, or null when the Founder has not set a number. */
+function useAllowed() {
+  const { leaveTick } = useStore()
+  const [n, setN] = useState<number | null>(null)
+  useEffect(() => { api.leaveDaysAllowed().then(setN).catch(() => {}) }, [leaveTick])
+  return n
+}
+/** Founder: how many leave days a year. Used only to show who is over; nothing is blocked. */
+function AllowedDays() {
+  const { leaveChanged } = useStore()
+  const now = useAllowed()
+  const [v, setV] = useState<string | null>(null)
+  async function save() {
+    if (v === null || v === (now === null ? '' : String(now))) { setV(null); return }
+    try { await api.setLeaveDaysAllowed(v === '' ? null : Math.min(365, Math.max(0, Math.round(+v)))); toast('Saved.'); leaveChanged() } catch { toast('Could not save it. The database step 30_loophole_fixes.sql may still be needed.') }
+    setV(null)
+  }
+  return <label className="sub lv-allow">Leave days a year <input type="number" min={0} max={365} inputMode="numeric" placeholder="Not set" value={v ?? now ?? ''} onChange={(e) => setV(e.target.value)} onBlur={save} onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }} /></label>
 }
 
 function useLeave(opts: { userId?: string }) {
@@ -63,12 +91,16 @@ export function ApplyLeave() {
   const [tried, setTried] = useState(false)
   const days = end >= start ? leaveDays(start, end) : 0
   const short = reason.trim().length < 10
+  // Planned leave is asked for ahead; sick and unplanned leave can be entered up to a week later.
+  const earliest = type === 'Planned' ? today : ymd(new Date(Date.now() - 7 * 864e5))
+  const allowed = useAllowed()
   if (err === 'setup') return <Setup />
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setTried(true)
     if (short || end < start || busy) return
+    if (start < earliest) { toast(type === 'Planned' ? 'Planned leave has to start today or later. For a day already taken, pick Unplanned or Sick.' : 'Leave can be entered up to 7 days after it starts. Ask the Founder about older days.'); return }
     setBusy(true)
     const btn = (e.currentTarget.querySelector('button[type=submit]') as HTMLElement) || undefined
     try {
@@ -86,7 +118,7 @@ export function ApplyLeave() {
 
   const mine = rows || []
   const upcoming = mine.filter((r) => r.status === 'Approved' && r.end_date >= today)
-  const takenThisYear = mine.filter((r) => r.status === 'Approved' && r.start_date.slice(0, 4) === today.slice(0, 4)).reduce((s, r) => s + leaveDays(r.start_date, r.end_date), 0)
+  const takenThisYear = daysInYear(mine, today.slice(0, 4))
 
   return (
     <>
@@ -106,7 +138,7 @@ export function ApplyLeave() {
             <select value={type} onChange={(e) => setType(e.target.value as LeaveType)}>{LEAVE_TYPES.map((t) => <option key={t} value={t}>{t} leave</option>)}</select>
           </label>
           <div className="lv-dates">
-            <label>From<input type="date" value={start} min={ymd(new Date(Date.now() - 30 * 864e5))} onChange={(e) => { setStart(e.target.value); if (e.target.value > end) setEnd(e.target.value) }} required /></label>
+            <label>From<input type="date" value={start} min={earliest} onChange={(e) => { setStart(e.target.value); if (e.target.value > end) setEnd(e.target.value) }} required /></label>
             <label>To<input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} required /></label>
             <div className="lv-count"><b className="num">{days}</b> working day{days === 1 ? '' : 's'}<span className="sub">{end >= start ? fmtRange(start, end) : 'Check the dates'}</span></div>
           </div>
@@ -120,7 +152,7 @@ export function ApplyLeave() {
       </section>
 
       <section className="panel">
-        <div className="cal-head"><h2>My requests</h2><span className="sub"><b className="num">{takenThisYear}</b> day{takenThisYear === 1 ? '' : 's'} of approved leave this year{upcoming.length ? ' · next: ' + fmtDay(upcoming[upcoming.length - 1].start_date) : ''}</span></div>
+        <div className="cal-head"><h2>My requests</h2><span className="sub"><b className="num">{takenThisYear}</b>{allowed !== null ? ' of ' + allowed : ''} day{(allowed ?? takenThisYear) === 1 ? '' : 's'} of approved leave this year{upcoming.length ? ' · next: ' + fmtDay(upcoming[upcoming.length - 1].start_date) : ''}</span></div>
         {!rows && !err ? <p className="empty">Loading…</p> : err ? <p className="empty">Could not load your requests. Check your connection.</p> : !mine.length ? <p className="empty">No leave requests yet.</p> : (
           <div className="lv-list">
             <AnimatePresence initial={false}>
@@ -131,7 +163,7 @@ export function ApplyLeave() {
                   <p className="lv-reason">{r.reason}</p>
                   {r.decision_note && <p className="lv-note"><b>Founder:</b> {r.decision_note}</p>}
                   <div className="lv-foot"><span className="sub">Sent {ago(Date.parse(r.created_at))}{r.decided_at ? ' · decided ' + ago(Date.parse(r.decided_at)) : ''}</span>
-                    {r.status === 'Pending' && <button className="go" onClick={() => cancel(r)}>Withdraw</button>}</div>
+                    {(r.status === 'Pending' || (r.status === 'Approved' && r.start_date > today)) && <button className="go" onClick={() => cancel(r)}>Withdraw</button>}</div>
                 </motion.div>
               ))}
             </AnimatePresence>
@@ -150,6 +182,8 @@ export function LeaveRequests() {
   const [note, setNote] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState(0)
   const [denyOpen, setDenyOpen] = useState(0)
+  const [change, setChange] = useState(0) // a decided request being changed
+  const allowed = useAllowed()
   const nameOf = useMemo(() => new Map(members.map((m) => [m.id, m])), [members])
   if (err === 'setup') return <Setup />
   const all = (rows || []).filter((r) => r.status !== 'Cancelled')
@@ -164,7 +198,7 @@ export function LeaveRequests() {
       syncSoon('leave', r.id, 0)
       toast(ok ? 'Leave approved. It now shows on their calendar.' : 'Leave denied.')
       if (ok && el) burstAt(el)
-      setDenyOpen(0)
+      setDenyOpen(0); setChange(0)
       leaveChanged()
     } catch (x) { toast(errText(x)) } finally { setBusy(0) }
   }
@@ -174,6 +208,7 @@ export function LeaveRequests() {
 
   return (
     <section className="panel">
+      <AttTabs />
       <div className="cal-head">
         <h2>Leave requests</h2>
         <div className="seg2" role="group" aria-label="Show">
@@ -182,6 +217,7 @@ export function LeaveRequests() {
           ))}
         </div>
       </div>
+      <AllowedDays />
       {!rows && !err ? <p className="empty">Loading…</p> : err ? <p className="empty">Could not load requests. Check your connection.</p> : !list.length ? (
         <p className="empty">{tab === 'Pending' ? 'No requests waiting. All caught up.' : 'Nothing here yet.'}</p>
       ) : (
@@ -191,6 +227,9 @@ export function LeaveRequests() {
               const p = nameOf.get(r.user_id)
               const n = leaveDays(r.start_date, r.end_date)
               const also = overlap(r)
+              const year = r.start_date.slice(0, 4)
+              const taken = daysInYear(all.filter((o) => o.user_id === r.user_id && o.id !== r.id), year)
+              const over = allowed !== null && taken + n > allowed
               return (
                 <motion.div layout key={r.id} className="lv-item req" style={{ ['--lc' as string]: LEAVE_COLOR[r.leave_type] }}
                   initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 40 }}>
@@ -200,10 +239,11 @@ export function LeaveRequests() {
                   </div>
                   <div className="lv-when"><span className="lv-tag">{r.leave_type}</span> {fmtRange(r.start_date, r.end_date)} · <b className="num">{n}</b> day{n === 1 ? '' : 's'}</div>
                   <p className="lv-reason">{r.reason}</p>
+                  {r.status === 'Pending' && <p className={over ? 'lv-warn' : 'sub'}>{taken}{allowed !== null ? ' of ' + allowed : ''} days already taken in {year}{over ? '. This goes over the yearly limit.' : '.'}</p>}
                   {also.length > 0 && r.status === 'Pending' && <p className="lv-warn">Also off on these dates: {also.join(', ')}</p>}
                   {r.decision_note && r.status !== 'Pending' && <p className="lv-note"><b>Your note:</b> {r.decision_note}</p>}
-                  <div className="lv-foot"><span className="sub">Sent {ago(Date.parse(r.created_at))}</span></div>
-                  {r.status === 'Pending' && (
+                  <div className="lv-foot"><span className="sub">Sent {ago(Date.parse(r.created_at))}</span>{r.status !== 'Pending' && change !== r.id && <button className="go" onClick={() => { setChange(r.id); setDenyOpen(0) }}>Change</button>}</div>
+                  {(r.status === 'Pending' || change === r.id) && (
                     <>
                       <AnimatePresence>
                         {denyOpen === r.id && (
@@ -214,10 +254,11 @@ export function LeaveRequests() {
                         )}
                       </AnimatePresence>
                       <div className="lv-acts">
-                        {denyOpen === r.id
+                        {r.status === 'Denied' ? <button className="btn ghost" onClick={() => setChange(0)}>Keep denied</button> : denyOpen === r.id
                           ? <button className="btn ghost danger" disabled={busy === r.id} onClick={() => decide(r, false)}>Confirm deny</button>
                           : <button className="btn ghost danger" disabled={busy === r.id} onClick={() => setDenyOpen(r.id)}>Deny</button>}
-                        <button className="btn" disabled={busy === r.id} onClick={(e) => decide(r, true, e.currentTarget)}>Approve</button>
+                        {r.status === 'Approved' ? <button className="btn" onClick={() => setChange(0)}>Keep approved</button>
+                          : <button className="btn" disabled={busy === r.id} onClick={(e) => decide(r, true, e.currentTarget)}>Approve</button>}
                       </div>
                     </>
                   )}

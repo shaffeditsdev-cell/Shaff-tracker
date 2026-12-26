@@ -1,0 +1,61 @@
+/* Business: Summary, Income, Expenses */
+.sb-period { display: grid; gap: 10px; margin-bottom: 14px; }
+.sb-period .sw { width: 100%; display: flex; }
+.sb-period .sw button { flex: 1; min-height: 40px; padding: 0 4px; }
+.sb-step { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; color: var(--white); }
+.sb-step span { min-width: 170px; text-align: center; font: 700 16px/1.2 var(--body); }
+.sb-step button { width: 44px; height: 40px; border: 0; border-radius: 999px; background: none; color: inherit; font-size: 24px; line-height: 1; cursor: pointer; }
+.sb-step button:disabled { opacity: .3; cursor: default; }
+[data-theme="light"] .sb-step { color: var(--ink); }
+.sb-grid { display: grid; gap: 14px; align-items: start; }
+@media (min-width: 900px) {
+  .sb-period { grid-template-columns: 420px auto; justify-content: space-between; align-items: center; }
+  .sb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sb-span, .sb-grid > .biz-note { grid-column: 1 / -1; }
+}
+.sb-main > small, .sb-tot > small { color: var(--muted); font-size: 14px; font-weight: 600; }
+.sb-big { margin: 4px 0 6px; font: 800 clamp(38px, 12vw, 56px)/1.05 var(--figure); letter-spacing: -.045em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.sb-note { margin: 0; color: var(--muted); font-size: 14px; }
+.sb-note .up { color: #0a7a3d; }
+.sb-note .down { color: var(--bad); }
+.sb-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 18px; }
+.sb-two button { display: grid; gap: 6px; padding: 14px; border: 0; border-radius: 14px; background: var(--soft); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.sb-two button:hover, .sb-owed:hover { box-shadow: inset 0 0 0 1.5px var(--blue); }
+.sb-two span, .sb-leg span { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; }
+.sb-two b { font: 800 clamp(19px, 5.6vw, 26px)/1.1 var(--figure); letter-spacing: -.03em; }
+.sb-two i, .sb-leg i { width: 10px; height: 10px; border-radius: 3px; }
+.sb .in { background: var(--blue); }
+.sb .out { background: #8b90a0; }
+.sb-owed { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; margin-top: 10px; padding: 12px 14px; border: 0; border-radius: 14px; background: var(--soft); color: var(--ink); font: 500 14px/1.4 var(--body); text-align: left; cursor: pointer; }
+.sb-owed small { display: block; color: var(--muted); font-size: 13px; }
+.sb-owed > i { color: var(--blue); font-style: normal; font-size: 18px; }
+.sb-leg { display: flex; gap: 16px; margin: 6px 0 12px; color: var(--muted); }
+.sb-bars { display: grid; gap: 2px; margin-bottom: 10px; }
+.sb-bars button { min-width: 0; padding: 8px 0 6px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: inherit; cursor: pointer; }
+.sb-bars button:hover { background: var(--soft); }
+.sb-bars button[aria-pressed="true"] { background: var(--soft); color: var(--ink); font-weight: 700; }
+.sb-pair { display: flex; align-items: flex-end; justify-content: center; gap: 2px; height: 140px; }
+.sb-pair i { width: min(16px, 36%); min-height: 2px; border-radius: 3px 3px 0 0; }
+.sb-x { display: block; margin-top: 6px; font-size: 11px; }
+.sb-sum { margin: 0 0 8px; font: 800 26px/1.1 var(--figure); letter-spacing: -.03em; }
+.sb-h { margin: 16px 0 2px; font-size: 13px; color: var(--muted); }
+.sb-add { margin-top: 12px; width: 100%; }
+.sb-tot h2 { margin-top: 18px; }
+.sb-t { position: relative; display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0 14px; font-size: 14px; }
+.sb-t small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.sb-t > b { font-family: var(--figure); white-space: nowrap; }
+.sb-t > i { position: absolute; left: 0; bottom: 5px; height: 4px; border-radius: 4px; background: var(--blue); }
+.sb .macts .mbtn { min-width: 0; flex: 1; }
+
+/* Convert to invoice: the option the client chose */
+.sb-opts { display: grid; gap: 8px; }
+.sb-opts + .sb-opts { margin-top: 18px; }
+.sb-opts h3 { margin: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
+.sb-opt { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 12px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
+.sb-opt b { white-space: nowrap; }
+.sb-opt[aria-checked="true"] { border-color: var(--blue); box-shadow: inset 0 0 0 1px var(--blue); }
+
+/* What happens to the part of a payment that did not come in */
+.mrest{display:grid;gap:8px;min-width:0}
+.mrest>span{font-size:13px;opacity:.75}
+.sb-rec .macts{flex-wrap:wrap;margin-top:12px}

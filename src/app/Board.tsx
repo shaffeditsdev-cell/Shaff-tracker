@@ -1,31 +1,36 @@
 // Tasks page: client logos → one client's board, with a group per role and a sticky note per task, idea or copy.
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
-import { ROLES } from '../supa'
+import { ROLES, tasksHaveDelivery } from '../supa'
 import ClientLogo from './ClientLogo'
 import { byPriority, dur, inFolder, useClientFolders, useItems, type Item } from './items'
 import { clientKey } from './clientData'
 import { nextCode } from './contentCode'
 import { ClientDrive } from './Drive'
-import { joinNames, ago, CSTAT, fmt, FORMATS, ISTAT, labelColor, labelInk, LABELS, labelText, RM, SERV_NEW, SERV_OLD, STAT, TEMPLATE, toast } from './lib'
+import { joinNames, ago, CSTAT, fmt, FORMATS, ISTAT, labelColor, labelInk, labelText, RM, SERV_NEW, SERV_OLD, DELIVERY, POSTING, STAT, stateName, STATES, TEMPLATE, toast } from './lib'
 import { NO_CLIENT } from './nav'
 import { useStore } from './store'
 
 /** Ideas and copy can be picked in the service filter. */
 const KINDS = ['Ideation', 'Copywriting']
+/** Finished work the client does not have yet, or that is not posted yet. */
+const LEFT = ['Not delivered yet', 'Not posted yet']
+/** Saved task statuses whose name on screen is different. */
+const STD_TEXT: Record<string, string> = { [STAT[1]]: 'Work in progress', [STAT[4]]: 'Finished' }
 
 // ---- the little badge in the corner of a note ----
 const ART: Record<string, string> = {
   late: 'M12 10v3l2 2M4 6l3-3M20 6l-3-3M12 6a7 7 0 1 0 0 14 7 7 0 0 0 0-14z',
+  'In review': 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', Approved: 'M7 11v9H4v-9zM7 11l4-8c2 0 3 1 3 3v3h5l-1 11H7',
   Completed: 'M5 13l4 4L19 7', 'Work in progress': 'M12 3a9 9 0 1 1-9 9', 'Needs attention': 'M12 5v9M12 19h0', 'Carried forward': 'M4 12h15M13 6l6 6-6 6',
   'Next in line': 'M6 3h12M6 21h12M7 3c0 7 10 11 10 18M17 3c0 7-10 11-10 18', 'To be uploaded': 'M12 20V5M6 11l6-6 6 6', "Let's drop this": 'M6 6l12 12M18 6L6 18',
   idea: 'M9 18h6M10 21h4M8 14a6 6 0 1 1 8 0c-1 1-1 2-1 2H9s0-1-1-2', todo: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
 }
 const MOVE: Record<string, string> = {
-  late: 'shake', Completed: 'pop', 'Work in progress': 'spin', 'Needs attention': 'shake', 'Carried forward': 'slide', 'Next in line': 'flip',
+  late: 'shake', 'In review': 'pop', Approved: 'pop', Completed: 'pop', 'Work in progress': 'spin', 'Needs attention': 'shake', 'Carried forward': 'slide', 'Next in line': 'flip',
   'To be uploaded': 'rise', Deliverables: 'stamp', "Let's drop this": 'fade', idea: 'pop', todo: 'pop',
 }
 function Badge({ x }: { x: Item }) {
-  const k = x.late ? 'late' : x.label || (x.kind === 'ideation' ? 'idea' : 'todo')
+  const k = x.late ? 'late' : x.label !== STAT[0] ? x.label : x.kind === 'ideation' ? 'idea' : 'todo'
   return (
     <span className={'tb-fx ' + MOVE[k]} aria-hidden="true"><i>
       {k === 'Deliverables' ? <b>100</b>
@@ -40,13 +45,15 @@ export function TimeChip({ x }: { x: Item }) {
 }
 
 function Note({ x, showClient, onOpen }: { x: Item; showClient?: boolean; onOpen: (x: Item, el: HTMLElement) => void }) {
-  const style = (x.label ? { '--bg': labelColor(x.label), '--fg': labelInk(x.label) } : {}) as CSSProperties
+  const on = x.label !== STAT[0]
+  const style = (on ? { '--bg': labelColor(x.label), '--fg': labelInk(x.label) } : {}) as CSSProperties
   return (
-    <button type="button" className={'tb-note' + (x.label ? ' on' : '')} style={style} data-key={x.key} onClick={(e) => onOpen(x, e.currentTarget)}>
+    <button type="button" className={'tb-note' + (on ? ' on' : '')} style={style} data-key={x.key} onClick={(e) => onOpen(x, e.currentTarget)}>
       <span className="tb-tags">
         {x.late && <span className="tb-tag dark">OVERDUE</span>}
-        {x.label && <span className="tb-tag">{labelText(x.label).toUpperCase()}</span>}
-        <span className="tb-tag">{x.type}</span><span className="tb-tag">{x.status}</span>
+        {(on || x.kind === 'task') && <span className="tb-tag">{labelText(x.label).toUpperCase()}</span>}
+        <span className="tb-tag">{x.type}</span>{x.kind !== 'task' && x.status !== x.label && <span className="tb-tag">{x.status}</span>}
+        {[x.delivery, x.posting].filter((s) => s && (x.done || s === DELIVERY[1] || s === POSTING[1])).map((s) => <span key={s} className="tb-tag">{s === DELIVERY[1] ? 'Delivered' : s}</span>)}
       </span>
       <span className="tb-who"><b>{joinNames(x.people) || 'Anyone'}</b>{x.roles.join() !== x.people.join() && x.roles[0] && <small>{x.roles.join(' + ')}</small>}</span>
       <span className="tb-ttl">{x.title}</span>
@@ -136,8 +143,8 @@ export default function Board() {
   const q = ui.q.trim().toLowerCase()
   const list = items.filter((x) =>
     (!folder || inFolder(x, folder)) && (!ui.fService || x.service === ui.fService || x.type === ui.fService) && (!ui.cStatus || (x.kind !== 'task' && x.status === ui.cStatus)) && (!ui.fRole || x.roles.includes(ui.fRole)) && (!ui.fPerson || x.people.includes(ui.fPerson)) &&
-    (!ui.fLabel || x.label === ui.fLabel) && (!q || (x.title + ' ' + x.client + ' ' + x.type + ' ' + x.people.join(' ') + ' ' + x.roles.join(' ')).toLowerCase().includes(q)) &&
-    (!ui.fStatus || (ui.fStatus === 'Overdue' ? x.late : ui.fStatus === 'Open' ? !x.done : ui.fStatus === 'Due today' ? !x.done && x.due === 0
+    (!ui.fLabel || x.label === ui.fLabel || (x.kind !== 'task' && stateName(x.std) === ui.fLabel)) && (!q || (x.title + ' ' + x.client + ' ' + x.type + ' ' + x.people.join(' ') + ' ' + x.roles.join(' ')).toLowerCase().includes(q)) &&
+    (!ui.fStatus || (ui.fStatus === 'Overdue' ? x.late : ui.fStatus === 'Open' ? !x.done : ui.fStatus === 'Finished' ? x.done : ui.fStatus === LEFT[0] ? x.done && !x.dropped && x.delivery === DELIVERY[0] : ui.fStatus === LEFT[1] ? x.done && !x.dropped && x.posting === POSTING[0] : ui.fStatus === 'Ready to share' ? x.std === STAT[3] && !x.dropped : ui.fStatus === 'Due today' ? !x.done && x.due === 0
       : ui.fStatus === 'Shared this week' ? x.done && !!x.end && Date.now() - x.end < 7 * 864e5 : x.std === ui.fStatus)),
   ).sort(byPriority)
 
@@ -190,11 +197,11 @@ export default function Board() {
     window.scrollTo(0, 0)
     return 'c' + e.id
   })
-  // The status box also shows an idea or copy status picked from Overview or Team.
+  // This box also shows a number's own filter: an idea or copy status, or the work behind a stage.
   const val = (k: 'fService' | 'fRole' | 'fPerson' | 'fStatus') => (k === 'fStatus' && ui.cStatus) || ui[k]
   const pick = (k: 'fService' | 'fRole' | 'fPerson' | 'fStatus', name: string, first: string, opts: string[]) => (
     <select aria-label={name} value={val(k)} className={val(k) ? 'set' : undefined} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => { setShut([]); set({ [k]: e.target.value, ...(k === 'fStatus' ? { cStatus: '' } : {}) }) }}>
-      <option value="">{first}</option>{[...new Set([...opts, ...(val(k) ? [val(k)] : [])])].map((o) => <option key={o}>{o}</option>)}
+      <option value="">{first}</option>{[...new Set([...opts, ...(val(k) ? [val(k)] : [])])].map((o) => <option key={o} value={o}>{k === 'fStatus' ? STD_TEXT[o] || o : o}</option>)}
     </select>
   )
   // The keys keep the cursor in the box when typing swaps the client logos for results.
@@ -206,10 +213,10 @@ export default function Board() {
         {pick('fService', 'Service', 'All services', [...SERV_NEW, ...KINDS, ...SERV_OLD])}
         {assigner && pick('fRole', 'Role', 'All roles', ROLES)}
         {assigner && pick('fPerson', 'Person', 'Everyone', [...new Set([...Object.keys(PEOPLE), ...content.map((c) => c.author).filter(Boolean)])])}
-        {pick('fStatus', 'Status', 'Any status', ['Open', 'Overdue', 'Due today', ...STAT])}
+        {pick('fStatus', 'Show', 'All tasks', ['Open', 'Overdue', 'Due today', 'Finished', ...(tasksHaveDelivery ? LEFT : [])])}
       </div>
-      <div className="tb-pills" role="group" aria-label="Label">
-        {LABELS.map((l) => <button key={l.name} type="button" aria-pressed={ui.fLabel === l.name} style={{ background: l.color, color: labelInk(l.name) }} onClick={() => { setShut([]); set({ fLabel: ui.fLabel === l.name ? '' : l.name }) }}>{labelText(l.name)}</button>)}
+      <div className="tb-pills" role="group" aria-label="Status">
+        {STATES.map((l) => <button key={l.name} type="button" aria-pressed={ui.fLabel === l.name} style={{ background: l.color, color: labelInk(l.name) }} onClick={() => { setShut([]); set({ fLabel: ui.fLabel === l.name ? '' : l.name }) }}>{labelText(l.name)}</button>)}
       </div>
       <div className="tb-grps">
         {roles.map((r) => {
@@ -242,7 +249,7 @@ export default function Board() {
         {search}
       </div>
       {board}
-      {folder && folder !== NO_CLIENT && <div className="ct-drive"><ClientDrive clientKey={clientKey(label)} clientName={label} canEdit={canEditC} /></div>}
+      {folder && folder !== NO_CLIENT && <div className="ct-drive"><ClientDrive clientKey={clientKey(label)} clientName={label} canEdit={assigner} /></div>}
     </div>
   )
 

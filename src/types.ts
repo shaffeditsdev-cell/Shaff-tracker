@@ -53,6 +53,9 @@ export interface TaskRow {
   /** Others on the task, after owner_id and assignee_role (28a_shared_tasks.sql) */
   co_owner_ids?: string[]
   co_roles?: string[]
+  /** Delivery and Posting status (31_one_status.sql) */
+  delivery?: string | null
+  posting?: string | null
   /** Colour label (26_task_board.sql) */
   label?: string
 }
@@ -103,6 +106,9 @@ export interface Task {
   stage: string
   /** The copy this task is for, or null. */
   contentId: number | null
+  /** Delivery and Posting status (31_one_status.sql); '' = not set, see lib.deliveryOf and lib.postingOf. */
+  delivery: string
+  posting: string
   /** Colour label (lib.LABELS name) or ''. */
   label: string
   /** When it was added (timestamp). */

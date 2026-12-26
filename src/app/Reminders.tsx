@@ -5,13 +5,13 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Task } from '../types'
 import { DueText } from './bits'
-import { iso, isDone, joinNames, SOON_DAYS, toast } from './lib'
+import { DROPPED, iso, isDone, joinNames, SOON_DAYS, toast } from './lib'
 import { useStore } from './store'
 
 const BELL = <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
 
 export function remGroups(tasks: Task[]) {
-  const open = tasks.filter((t) => !isDone(t))
+  const open = tasks.filter((t) => !isDone(t) && t.label !== DROPPED)
   const byDue = (a: Task, b: Task) => a.due - b.due
   return {
     late: open.filter((t) => t.due < 0).sort(byDue),

@@ -5,11 +5,11 @@ import { motion, MotionConfig } from 'motion/react'
 import '../styles/insights.css'
 import { useLayoutEffect, useState, type ReactNode } from 'react'
 import type { ContentEntry, Task } from '../types'
-import { tasksHaveStage } from '../supa'
+import { tasksHaveDelivery, tasksHaveStage } from '../supa'
 import { CPill, Empty, Go } from './bits'
 import ClientLogo from './ClientLogo'
 import { AreaChart, buckets, Delta, downloadCsv, inPeriod, Num, PERIODS, Progress, rise, Seg, series, Spark, Words, type Period } from './charts'
-import { joinNames, whoText, ago, burstAt, codeCopy, copyFor, COPY_DONE, CSTAT, fmtD, IDEA_DONE, iso, isoToOff, ISTAT, isDone, isLate, now, PIPES, SERV_NEW, SERV_OLD, stageOf, STAT, stats, toast, type Pipe } from './lib'
+import { joinNames, whoText, ago, burstAt, codeCopy, copyFor, COPY_DONE, CSTAT, fmtD, IDEA_DONE, iso, isoToOff, ISTAT, isDone, isLate, labelText, now, PIPES, SERV_NEW, SERV_OLD, stageOf, deliveryOf, hasDelivery, postingOf, stageText, STAT, STATES, stats, taskState, toast, type Pipe } from './lib'
 import type { OvTab, Tab } from './nav'
 import { WhoIsIn } from './PunchCard'
 import { CalendarNudge } from './CalendarConnect'
@@ -45,11 +45,11 @@ function CopyNote({ t }: { t: Task }) {
 
 /** "Share with client" for work that is approved and waiting. */
 function ShareBtn({ t }: { t: Task }) {
-  const { setStatus, canEditT } = useStore()
-  if (t.status !== 'Approved' || !canEditT(t)) return null
+  const { setTState, canEditT, canReviewT } = useStore()
+  if (t.status !== 'Approved' || !canEditT(t) || !canReviewT(t)) return null
   return (
     <button type="button" className="btn ov-share" onClick={(e) => {
-      setStatus(t.id, 'Shared with client')
+      setTState(t.id, 'Completed', true)
       burstAt(e.currentTarget)
       toast('Shared with the client. Great work' + (t.owners.length ? ', ' + joinNames(t.owners.map((n) => n.split(' ')[0])) : '') + '!')
     }}>Share with client</button>
@@ -63,7 +63,7 @@ function TaskRow({ t }: { t: Task }) {
     <div className={'item ov-row ' + (late ? 'o' : t.status === 'Approved' ? 'r' : '')}>
       <Go tab="tasks" p={{ open: t.id }} className="ov-row-l">
         <div className="t">{t.title || 'Untitled task'}</div>
-        <div className="sub">{[t.client, whoText(t)].filter(Boolean).join(' · ')}{' · '}{t.status === 'Approved' ? 'Approved, not yet shared' : stageOf(t) || t.status}</div>
+        <div className="sub">{[t.client, whoText(t)].filter(Boolean).join(' · ')}{' · '}{t.status === 'Approved' ? 'Approved, not yet shared' : stageText(t.service, stageOf(t)) || labelText(taskState(t))}</div>
       </Go>
       <div className="ov-row-r">
         {late ? <span className="late">{-t.due}d overdue</span> : t.due === 0 ? <span className="tag st1">Due today</span> : null}
@@ -92,7 +92,7 @@ function Head({ L, mine }: { L: Task[]; mine: boolean }) {
         <p className="ovh-d">{date} · {n ? <><b className="num">{n}</b> thing{n === 1 ? '' : 's'} need{n === 1 ? 's' : ''} you today</> : 'Nothing needs you today. ' + LINES[now.getDate() % LINES.length]}</p>
         <div className="chips">
           {s.late > 0 && <Go tab="tasks" p={{ fStatus: 'Overdue' }} className="chip c-red">{s.late} overdue</Go>}
-          {s.ready > 0 && <Go tab="tasks" p={{ fStatus: 'Approved' }} className="chip c-lime">{s.ready} ready to share</Go>}
+          {s.ready > 0 && <Go tab="tasks" p={{ fStatus: 'Ready to share' }} className="chip c-lime">{s.ready} ready to share</Go>}
           {today > 0 && <Go tab="tasks" p={{ fStatus: 'Due today' }} className="chip c-blue">{today} due today</Go>}
           {leave > 0 && <Go tab="attendance" p={{ attSub: 'requests' }} className="chip c-lime">{leave} leave request{leave === 1 ? '' : 's'}</Go>}
           {cToday > 0 && <Go tab="content" p={{ cDiv: 'copy' }} className="chip c-blue">{cToday} post{cToday === 1 ? '' : 's'} due today</Go>}
@@ -156,7 +156,7 @@ function Today({ L }: { L: Task[] }) {
       <h2>Today <span className="live"><i />Live</span></h2>
       <div className="sub">{now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
       <div className="ovt-big num"><Num n={shared} /></div>
-      <div className="sub">task{shared === 1 ? '' : 's'} shared with clients today</div>
+      <div className="sub">task{shared === 1 ? '' : 's'} completed today</div>
       <Progress v={due.length ? dueDone / due.length : 0} label="Tasks due today that are done" />
       <div className="sub ovt-p">{due.length ? <><b className="num">{dueDone}</b> of <b className="num">{due.length}</b> due today done</> : 'Nothing was due today'}</div>
       <div className="ovt-rows">
@@ -287,13 +287,13 @@ function Kpis({ L, period }: { L: Task[]; period: Period }) {
   const oldest = L.filter(isLate).reduce((m, t) => Math.max(m, -t.due), 0)
   return (
     <div className="kpis">
-      <Kpi k="Shared with client" n={shared} c="t-lime" p={{ fStatus: 'Shared with client' }} delta={<Delta cur={shared} prev={sharedB} />}
-        spark={series(doneOff, b)} s={on === null ? 'Nothing shared in this period' : <>{on}% on time{onB !== null && <> · <Delta cur={on} prev={onB} pts /></>}</>} />
+      <Kpi k="Completed" n={shared} c="t-lime" p={{ fStatus: 'Finished' }} delta={<Delta cur={shared} prev={sharedB} />}
+        spark={series(doneOff, b)} s={on === null ? 'Nothing completed in this period' : <>{on}% on time{onB !== null && <> · <Delta cur={on} prev={onB} pts /></>}</>} />
       <Kpi k="New tasks" n={added} c="t-blue" p={{ fStatus: 'Open' }} delta={<Delta cur={added} prev={addedB} invert={false} />}
         spark={series(L.map((t) => t.created), b)} s={'Added in the last ' + period + ' days'} />
       <Kpi k="Open work" n={s.open} c="t-white" p={{ fStatus: 'Open' }}
-        extra={<Progress v={s.total ? s.done / s.total : 0} label="Share of all tasks shared with client" />}
-        s={<>{s.inprog} in progress · {s.total ? Math.round(s.done / s.total * 100) : 0}% of all work shared</>} />
+        extra={<Progress v={s.total ? s.done / s.total : 0} label="Share of all tasks completed" />}
+        s={<>{s.inprog} in progress · {s.total ? Math.round(s.done / s.total * 100) : 0}% of all work completed</>} />
       <Kpi k="Overdue" n={s.late} c={'t-white' + (s.late ? ' bad' : '')} p={{ fStatus: 'Overdue' }}
         s={s.late ? 'Oldest is ' + oldest + ' day' + (oldest === 1 ? '' : 's') + ' late' : 'All on schedule'} />
     </div>
@@ -336,7 +336,7 @@ function Rows({ list, all, field }: { list: string[]; all: Task[]; field: 'servi
         <Go tab="tasks" p={base} className={field === 'client' ? 'go lg-name' : 'go'}>{field === 'client' && <ClientLogo name={v} size={24} />}<span>{v}</span></Go>
         <div className="meter"><b style={{ width: q.done / q.total * 100 + '%' }} /></div>
         <span className="sub num">
-          <Go tab="tasks" p={{ ...base, fStatus: 'Shared with client' }}>{q.done}/{q.total}</Go>
+          <Go tab="tasks" p={{ ...base, fStatus: 'Finished' }}>{q.done}/{q.total}</Go>
           {q.late > 0 && <> · <Go tab="tasks" p={{ ...base, fStatus: 'Overdue' }} className="go late">{q.late} late</Go></>}
         </span>
       </div>
@@ -352,8 +352,8 @@ function Results({ L, mine }: { L: Task[]; mine: boolean }) {
   const setPeriod = (p: Period) => { setP(p); try { localStorage.setItem(PKEY, String(p)) } catch { /* private mode */ } }
   const [busy, setBusy] = useState(false)
   const copyStage = (t: Task) => (copyFor(t, content) || codeCopy(t, content))?.status || ''
-  const csv = () => downloadCsv('shaff-tasks-' + iso(0) + '.csv', ['Task', 'Client', 'Service', 'Stage', 'Assigned to', 'Status', 'Copy stage', 'Due', 'Days late', 'Shared on', 'Added on'],
-    L.map((t) => [t.title, t.client, t.service, stageOf(t), whoText(t), t.status, copyStage(t), iso(t.due), isLate(t) ? -t.due : '', t.done === null ? '' : iso(t.done), iso(t.created)]))
+  const csv = () => downloadCsv('shaff-tasks-' + iso(0) + '.csv', ['Task', 'Client', 'Service', 'Stage', 'Assigned to', 'Status', 'Delivery status', 'Posting status', 'Copy stage', 'Due', 'Days late', 'Completed on', 'Added on'],
+    L.map((t) => [t.title, t.client, t.service, stageText(t.service, stageOf(t)), whoText(t), labelText(taskState(t)), hasDelivery(t.service) && tasksHaveDelivery ? deliveryOf(t) : '', hasDelivery(t.service) && tasksHaveDelivery ? postingOf(t) : '', copyStage(t), iso(t.due), isLate(t) ? -t.due : '', t.done === null ? '' : iso(t.done), iso(t.created)]))
   const pdf = async () => {
     setBusy(true)
     try {
@@ -362,12 +362,12 @@ function Results({ L, mine }: { L: Task[]; mine: boolean }) {
       const by = (field: 'client' | 'service', list: string[]) => list.map((v) => { const l = L.filter((t) => t[field] === v); const q = stats(l); return l.length ? [v, q.total, q.done, q.open, q.late] : null }).filter((r): r is Array<string | number> => !!r)
       const week = weekDays().map((o) => [DAY(o).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }), L.filter((t) => !isDone(t) && t.due === o).length, content.filter((c) => c.kind === 'copy' && c.date === iso(o) && c.status !== COPY_DONE).length])
       await downloadPdf('shaff-overview-' + iso(0) + '.pdf', 'Shaff Edits: week and results', 'Last ' + period + ' days · made ' + now.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }), [
-        { head: 'Results', cols: ['Shared with client', 'New tasks', 'Open work', 'Overdue'], rows: [[shared.length, L.filter((t) => inPeriod(t.created, period)).length, s.open, s.late]] },
+        { head: 'Results', cols: ['Completed', 'New tasks', 'Open work', 'Overdue'], rows: [[shared.length, L.filter((t) => inPeriod(t.created, period)).length, s.open, s.late]] },
         { head: 'This week', cols: ['Day', 'Tasks due', 'Posts due'], rows: week },
-        { head: 'Carry over (overdue)', cols: ['Task', 'Client', 'Assigned to', 'Stage', 'Days late'], rows: L.filter(isLate).sort((a, b) => a.due - b.due).map((t) => [t.title, t.client, whoText(t), stageOf(t) || t.status, -t.due]) },
-        ...(mine ? [] : [{ head: 'By client', cols: ['Client', 'Tasks', 'Shared', 'Open', 'Late'], rows: by('client', clients) }]),
-        { head: 'By service', cols: ['Service', 'Tasks', 'Shared', 'Open', 'Late'], rows: by('service', ALL_SERV) },
-        { head: 'Shared with client in this period', cols: ['Task', 'Client', 'Service', 'Shared on'], rows: shared.map((t) => [t.title, t.client, t.service, fmtD(iso(t.done ?? 0))]) },
+        { head: 'Carry over (overdue)', cols: ['Task', 'Client', 'Assigned to', 'Stage', 'Days late'], rows: L.filter(isLate).sort((a, b) => a.due - b.due).map((t) => [t.title, t.client, whoText(t), stageOf(t) || labelText(taskState(t)), -t.due]) },
+        ...(mine ? [] : [{ head: 'By client', cols: ['Client', 'Tasks', 'Completed', 'Open', 'Late'], rows: by('client', clients) }]),
+        { head: 'By service', cols: ['Service', 'Tasks', 'Completed', 'Open', 'Late'], rows: by('service', ALL_SERV) },
+        { head: 'Completed in this period', cols: ['Task', 'Client', 'Service', 'Completed on'], rows: shared.map((t) => [t.title, t.client, t.service, fmtD(iso(t.done ?? 0))]) },
       ])
     } catch { toast('The PDF could not be made. Try CSV instead.') }
     setBusy(false)
@@ -397,14 +397,16 @@ function Results({ L, mine }: { L: Task[]; mine: boolean }) {
 /* ---------------- Pipeline ---------------- */
 
 function Overall({ L }: { L: Task[] }) {
-  const counts = STAT.map((x) => L.filter((t) => t.status === x).length)
+  // Every status in use; the main ones always.
+  const rows = STATES.map((s) => ({ ...s, text: labelText(s.name), n: L.filter((t) => taskState(t) === s.name).length }))
+    .filter((s) => s.n || ['To do', 'Work in progress', 'In review', 'Approved', 'Completed'].includes(s.name))
   return (
     <Panel title="Overall pipeline" note="all tasks" wide>
       <div className="stack" role="group" aria-label="Tasks by status">
-        {counts.map((c, i) => c ? <Go key={i} tab="tasks" p={{ fStatus: STAT[i] }} className="" style={{ flex: c, background: 'var(--s' + i + ')' }} aria-label={STAT[i] + ': ' + c} title={STAT[i] + ': ' + c}>{''}</Go> : null)}
+        {rows.map((s) => s.n ? <Go key={s.name} tab="tasks" p={{ fLabel: s.name }} className="" style={{ flex: s.n, background: s.color, boxShadow: 'inset 0 0 0 1px #0002' }} aria-label={s.text + ': ' + s.n} title={s.text + ': ' + s.n}>{''}</Go> : null)}
       </div>
       <div className="legend">
-        {STAT.map((x, i) => <Go key={x} tab="tasks" p={{ fStatus: x }}><i style={{ background: 'var(--s' + i + ')' }} />{x} <b className="num">{counts[i]}</b></Go>)}
+        {rows.map((s) => <Go key={s.name} tab="tasks" p={{ fLabel: s.name }}><i style={{ background: s.color, boxShadow: 'inset 0 0 0 1px #0003' }} />{s.text} <b className="num">{s.n}</b></Go>)}
       </div>
     </Panel>
   )
@@ -457,7 +459,7 @@ function ServiceFold({ id, title, pipes, L, open, extra }: { id: string; title: 
         return (
           <div key={p.key}>
             {pipes.length > 1 && <div className="sub ov-grp">{p.name}</div>}
-            <Boxes items={p.stages.map(([s, st]) => ({ k: s, n: l.filter((t) => stageOf(t) === s).length, tab: 'tasks' as Tab, p: { fService: p.service, fStatus: st } }))} />
+            <Boxes items={p.stages.map(([s, st]) => ({ k: stageText(p.service, s), n: l.filter((t) => stageOf(t) === s).length, tab: 'tasks' as Tab, p: { fService: p.service, fStatus: st } }))} />
           </div>
         )
       })}

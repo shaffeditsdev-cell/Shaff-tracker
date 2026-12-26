@@ -5,6 +5,7 @@ import * as api from '../supa'
 import { WORK_STATUSES } from '../supa'
 import { clock, hm, hShort, isOff, monthGrid, STATUS_COLOR, summarize, ymd, type DaySummary } from './attendanceData'
 import { fmtRange, LEAVE_COLOR, StatusChip } from './Leave'
+import { toast } from './lib'
 import { useStore } from './store'
 
 /** Day (yyyy-mm-dd) -> approved or pending leave covering it. */
@@ -111,7 +112,26 @@ export function DayBar({ d }: { d: DaySummary }) {
   )
 }
 
+/** Founder: the real time someone stopped, when the app punched them out. */
+function FixPunch({ d }: { d: DaySummary }) {
+  const { refreshAtt } = useStore()
+  const a = d.auto!
+  const hm24 = (x: Date) => String(x.getHours()).padStart(2, '0') + ':' + String(x.getMinutes()).padStart(2, '0')
+  const [t, setT] = useState(hm24(a.fixed ? a.out : a.seen || a.out))
+  const [busy, setBusy] = useState(false)
+  async function save() {
+    setBusy(true)
+    try {
+      await api.fixPunchOut(a.id, new Date(d.day + 'T' + t + ':00'))
+      toast('Punch-out corrected.')
+      refreshAtt()
+    } catch (e) { const m = String((e as Error)?.message || ''); toast(/^(Only|Pick)/.test(m) ? m + '.' : 'Could not correct it. Try again.') } finally { setBusy(false) }
+  }
+  return <div className="acts"><label className="sub lv-allow">Stopped at <input type="time" value={t} onChange={(e) => setT(e.target.value)} /></label><button className="btn ghost" disabled={busy || !t} onClick={save}>Correct punch-out</button></div>
+}
+
 export function DayDetail({ d }: { d: DaySummary }) {
+  const { me } = useStore()
   return (
     <div className="dd">
       <div className="dd-top">
@@ -127,7 +147,10 @@ export function DayDetail({ d }: { d: DaySummary }) {
       <ul className="dd-segs">
         {d.segments.map((s, i) => <li key={i}><i style={{ background: STATUS_COLOR[s.status] }} /><span className="num">{clock(s.start)} – {clock(s.end)}</span> {s.status}</li>)}
       </ul>
-      {d.missedOut && <p className="sub dd-warn">Forgot to punch out, so it was done automatically at 6:30 pm.</p>}
+      {d.devices.length > 0 && <p className="sub">Punched in on: {d.devices.join(', ')}</p>}
+      {d.missedOut && <p className="sub dd-warn">Forgot to punch out, so it was done automatically at {d.auto ? clock(d.auto.out) : '6:30 pm'}.{d.auto?.seen ? ' Last seen in the tracker at ' + clock(d.auto.seen) + '.' : ''}</p>}
+      {d.auto?.fixed && <p className="sub">The Founder corrected the punch-out.</p>}
+      {me.is_owner && d.auto && <FixPunch d={d} />}
     </div>
   )
 }

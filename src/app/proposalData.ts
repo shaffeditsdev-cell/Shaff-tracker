@@ -676,6 +676,41 @@ export function logoFromFile(f: File, max = 700): Promise<string> {
   })
 }
 
+export interface QuoteLine { name: string; text: string; price: number | null; once: boolean; service: string }
+/** A service in a proposal with its priced options. */
+export interface QuoteService {
+  key: PlanKey
+  name: string
+  once: boolean
+  service: string
+  plans: Plan[]
+  /** The option the client chose. Null = the proposal does not say. */
+  pick: number | null
+}
+const LINE_SERVICE: Record<PlanKey, string> = { content: 'Content', smm: 'Content', combo: 'Content', ads: 'Meta Ads', seo: 'SEO', gads: 'Google Ads', web: 'Website' }
+/** The services shown in a proposal. A selected option without a price gives way to the only one that has a price. */
+export function quoteServices(d: ProposalData): QuoteService[] {
+  return (Object.keys(LINE_SERVICE) as PlanKey[]).filter((k) => d.show[k] && d[k].plans.length).map((k) => {
+    const b = d[k], priced = b.plans.flatMap((p, i) => (p.price === null ? [] : [i]))
+    const said = b.plans[b.selected] ? b.selected : null
+    const pick = said !== null && (b.plans[said].price !== null || !priced.length) ? said : priced.length === 1 ? priced[0] : null
+    return { key: k, name: b.heading, once: b.billing === 'one-time', service: LINE_SERVICE[k], plans: b.plans, pick }
+  })
+}
+/** The line for one option: its price, and what is in it as far as it fits. */
+export function planLine(s: QuoteService, i: number): QuoteLine {
+  const plan = s.plans[i], what: string[] = []
+  for (const x of plan.items) if ([plan.name, ...what, x].join(', ').length <= 300) what.push(x)
+  return { name: s.name, text: plan.name + (what.length ? ': ' + what.join(', ') : ''), price: plan.price, once: s.once, service: s.service }
+}
+/** What a proposal quotes: the client's pick on each shown service, and the ticked branding items. */
+export function quoteLines(d: ProposalData): QuoteLine[] {
+  const out = quoteServices(d).flatMap((s) => (s.pick === null ? [] : [planLine(s, s.pick)]))
+  const on = d.brand.items.filter((x) => x.on)
+  if (d.show.brand && on.length) out.push({ name: d.brand.heading, text: on.map((x) => x.name).join(', '), price: on.every((x) => x.price === null) ? null : on.reduce((s, x) => s + (x.price || 0), 0), once: true, service: 'Branding' })
+  return out
+}
+
 // ---- saving ----
 const KEY = 'shaff-proposals-v1'
 let mode: 'db' | 'local' = 'db'
@@ -713,15 +748,24 @@ export async function createProposal(data: ProposalData): Promise<Proposal> {
   return r.data as Proposal
 }
 
-export async function saveProposal(id: number, data: ProposalData): Promise<string> {
+/** Someone saved this proposal after it was opened here. */
+export class NewerProposal extends Error { constructor() { super('Someone else saved this proposal while you had it open.') } }
+
+/** Saves over the version last seen here (`seen` = its updated_at). `force` saves over anyone's. */
+export async function saveProposal(id: number, data: ProposalData, seen: string, force = false): Promise<string> {
   const at = new Date().toISOString()
   if (mode === 'local') {
     writeLocal(readLocal().map((p) => (p.id === id ? { ...p, client: data.client, data, updated_at: at } : p)))
     return at
   }
-  const r = await sb.from('proposals').update({ client: data.client, data }).eq('id', id).select('updated_at')
+  const q = sb.from('proposals').update({ client: data.client, data }).eq('id', id)
+  const r = await (force ? q : q.eq('updated_at', seen)).select('updated_at')
   if (r.error) throw r.error
-  if (!r.data || !r.data.length) throw new Error('Not allowed')
+  if (!r.data || !r.data.length) {
+    const now = await sb.from('proposals').select('id').eq('id', id).maybeSingle()
+    if (now.data && !force) throw new NewerProposal()
+    throw new Error(now.data ? 'Not allowed' : 'This proposal was deleted. Copy your changes before leaving.')
+  }
   return (r.data[0] as { updated_at: string }).updated_at || at
 }
 

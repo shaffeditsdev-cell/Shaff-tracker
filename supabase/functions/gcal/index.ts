@@ -9,6 +9,9 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2'
 const CLIENT_ID = Deno.env.get('GOOGLE_CLIENT_ID') ?? ''
 const CLIENT_SECRET = Deno.env.get('GOOGLE_CLIENT_SECRET') ?? ''
 const APP_URL = (Deno.env.get('APP_URL') ?? 'http://localhost:5173').replace(/\/$/, '')
+// Google accounts people may connect: the agency's own, or the exact email they sign in to the tracker with.
+const WORK_DOMAIN = (Deno.env.get('WORK_DOMAIN') ?? 'shaffedits.com').toLowerCase()
+const isWork = (google: string, login: string) => { const g = google.toLowerCase(); return !!g && (g === login.toLowerCase() || g.endsWith('@' + WORK_DOMAIN)) }
 const TZ = 'Asia/Kolkata'
 const SCOPE = 'openid email https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/drive'
 const DRIVE = 'https://www.googleapis.com/auth/drive'
@@ -34,15 +37,18 @@ Deno.serve(async (req) => {
     const admin = createClient(url, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
     const { data: { user } } = await asUser.auth.getUser()
     if (!user) return json({ error: 'Not signed in' }, 401)
+    // Same rule as the database: approved people only, and with the second step done if they use one.
+    const { data: ok } = await asUser.rpc('is_approved')
+    if (!ok) return json({ error: 'Your account does not have access' }, 403)
     if (!CLIENT_ID || !CLIENT_SECRET) return json({ error: 'Google Calendar is not set up on the server yet (missing secrets).' }, 500)
 
     const body = await req.json().catch(() => ({}))
     switch (body.action) {
       case 'auth_url': return json({ url: authUrl(String(body.redirect_uri), user.email ?? '') })
-      case 'connect': return json(await connect(admin, user.id, String(body.code), String(body.redirect_uri)))
+      case 'connect': return json(await connect(admin, user.id, user.email ?? '', String(body.code), String(body.redirect_uri)))
       case 'disconnect': return json(await disconnect(admin, user.id))
       case 'sync': return json(await sync(asUser, admin, String(body.source), Number(body.id)))
-      case 'drive_token': return json(await driveToken(admin, user.id))
+      case 'drive_token': return json(await driveToken(admin, user.id, user.email ?? ''))
       default: return json({ error: 'Unknown action' }, 400)
     }
   } catch (e) {
@@ -61,7 +67,7 @@ function authUrl(redirect: string, email: string) {
   return 'https://accounts.google.com/o/oauth2/v2/auth?' + p
 }
 
-async function connect(admin: SupabaseClient, uid: string, code: string, redirect: string) {
+async function connect(admin: SupabaseClient, uid: string, login: string, code: string, redirect: string) {
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ code, client_id: CLIENT_ID, client_secret: CLIENT_SECRET, redirect_uri: redirect, grant_type: 'authorization_code' }),
@@ -73,6 +79,10 @@ async function connect(admin: SupabaseClient, uid: string, code: string, redirec
   if (!t.refresh_token) throw new Error('Google did not give lasting access. Disconnect and try again.')
   let email = ''
   try { email = JSON.parse(atob(String(t.id_token).split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).email || '' } catch { /* ignore */ }
+  if (!isWork(email, login)) {
+    await fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(t.refresh_token), { method: 'POST' }).catch(() => {})
+    throw new Error('Use your work Google account (@' + WORK_DOMAIN + '). ' + (email || 'That account') + ' was not connected.')
+  }
   const { error } = await admin.from('google_tokens').upsert({ user_id: uid, google_email: email, refresh_token: t.refresh_token, connected_at: new Date().toISOString() })
   if (error) throw error
   return { ok: true, email }
@@ -87,9 +97,10 @@ async function disconnect(admin: SupabaseClient, uid: string) {
 }
 
 /** Google Drive for the browser: a key that lasts about an hour, only for this person's own Google account. */
-async function driveToken(admin: SupabaseClient, uid: string) {
-  const { data } = await admin.from('google_tokens').select('refresh_token').eq('user_id', uid).maybeSingle()
-  if (!data) return { ok: false, reason: 'not_connected' }
+async function driveToken(admin: SupabaseClient, uid: string, login: string) {
+  const { data } = await admin.from('google_tokens').select('refresh_token, google_email').eq('user_id', uid).maybeSingle()
+  // A personal account connected before this rule keeps its calendar, but its Drive is not opened here.
+  if (!data || !isWork(data.google_email || '', login)) return { ok: false, reason: 'not_connected' }
   const r = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ refresh_token: data.refresh_token, client_id: CLIENT_ID, client_secret: CLIENT_SECRET, grant_type: 'refresh_token' }),

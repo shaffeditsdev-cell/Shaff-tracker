@@ -67,6 +67,29 @@ Off for now (`apple: false`). It needs a paid Apple Developer account (99 USD a 
 
 "Forgot password?" on the member and owner sign-in pages opens `/forgot`. Supabase emails a one-time link; it opens `/forgot` again to choose a new password. Google sign-ins have no password to reset. The built-in email sender limit above applies to these emails too.
 
+## Rules the database keeps
+
+Run `supabase/30_loophole_fixes.sql` once in the SQL Editor (it can go before or after `29_business_money.sql`; running it again is safe, and it changes no existing data). It covers: only the Founder manages full-access accounts, added people must confirm their email, only the person who gives a task approves, shares or redates it, HR letters can be made final, deleted items can be put back (Team > Activity), leave and attendance rules, and optional two-step sign-in. Then deploy the `gcal` function again. In Supabase, keep Authentication > Email > Confirm email on.
+
+**One Status per task.** Label and Status are one list (`STATES` in `src/app/lib.ts`), saved in the same `status` and `label` columns as before. Anyone on a task can pick Completed, which finishes it; approving, marking delivered, dropping and reopening stay with whoever gave it. Content, Design and Video tasks also have Delivery status (set by whoever gave the task) and Posting status (`delivery` and `posting` columns). Run `supabase/31_one_status.sql` once, after step 30 (and again if step 30 is ever run again). It changes no task.
+
+## Business: income, expenses, profit
+
+Business has three pages that share one period (a month, the last 3, 6, 9 or 12 months, or a financial year): Summary (`/business`), Income (`/business/income`) and Expenses (`/business/expenses`). Invoices share a page with Proposals (`/proposals/invoices`, a switch at the top); they open from there, from Income and from a proposal's **Convert to invoice**. Only hi@shaffedits.com and adhi@shaffedits.com can open them, and the database refuses these figures to everyone else. The payment split comes from the proposal (for example 50% + 25% + 25%): each part is collected on its own, counts in the month it is paid, and can have its own invoice.
+
+Setup: run `supabase/29_business_money.sql` once in the SQL Editor (after `14_clients_hidden.sql`). Until then the figures are saved only in the browser that entered them. If an earlier version of the file was run, run the current one again: it adds what is new and keeps the data.
+
+- **Profit** = income received - expenses, before GST and tax. It starts in the first month with a payment or one-off amount entered.
+- **Salaries & stipends** list everyone on the team, at ₹0 until an amount is filled in.
+- **To collect** = monthly fees of Active and Onboarding clients not marked as received, from the first month anything was recorded, unpaid invoices, and one-time work that is due.
+- An invoice holds no money itself: payments go on the client's month or the one-time job, so nothing counts twice (`Invoice` in `moneyData.ts`).
+- A raise or a new price starts in the month it is entered in, so earlier months keep the old amount.
+- Every fee a client has had is kept (`business_fees`, written by the database; `fees.ts` in the browser), so a raise, a pause or a deleted client leaves earlier months as they were.
+- A payment is typed as it reached the bank. GST is taken out of it when the invoice charges GST. The part that did not come in is still to come, TDS, or not coming.
+- Invoices are not edited: **Correct it** cancels one and makes a new one, and a **Credit note** takes an amount off. Payments stay with the work they were for.
+- The same payment sent from two screens is refused by the database, closed months cannot be changed, and every change is listed under Summary > History.
+- The sums are in `statement()` in `src/app/moneyData.ts`, the periods in `src/app/period.ts`.
+
 ## Reminders
 
 - A bell in the header shows how many tasks are overdue or due today (red when something is overdue). Tap it for three lists: Overdue, Due today, Coming up (next 3 days). Tap a task to open it.
@@ -90,7 +113,8 @@ Content is shared with the whole team in the database. Everyone approved can rea
 
 **Client calendar** in the side rail (`/client-calendar`) belongs to **hi@shaffedits.com** alone. No other account sees it in the menu, and opening the address as anyone else lands on Overview. The database enforces this too (`supabase/11_client_calendar.sql`): every other Founder, the Developer, the Content Manager, members and visitors who aren't signed in get no calendars back, and any change they try is refused. The check reads the email from the account itself and from the sign-in token, and needs a confirmed email and an approved owner profile.
 
-- **Calendars:** one per client, **3, 6, 9 or 12 months** from the first month you pick (choose under Length; change it later with the Length picker on the calendar: longer adds months, shorter deletes the months that drop off after asking), W1 to W4. Each week starts with 5 posts (Reel, Static, Reel, Carousel, Stories). **+ Add post** adds up to 10 a week; **Delete post** removes one. **Delete calendar** removes the whole calendar.
+- **Clients first:** the page opens on every client's logo and name, with the months their calendar covers or "No calendar yet". Tap a client (`/client-calendar/<client name>`) to open their calendar, or to create it if there is none. **+ Client not listed** starts one for a name that is not in the app yet; the name is kept once its calendar is created.
+- **Calendars:** usually one per client (**+ New calendar** adds a later one), **3, 6, 9 or 12 months** from the first month you pick (choose under Length; change it later with the Length picker on the calendar: longer adds months, shorter deletes the months that drop off after asking), W1 to W4. Each week starts with 5 posts (Reel, Static, Reel, Carousel, Stories). **+ Add post** adds up to 10 a week; **Delete post** removes one. **Delete calendar** removes the whole calendar.
 - **Each post:** content type, reel name / title, reel date (shoot / edit day, internal), posting date, caption, description or notes, status (Planned, In progress, Ready for review, Approved, Posted).
 - **Views:** **Month** (the W1 to W4 grid), **Week** (one week's posts as cards) and **Day** (what's posting or being shot that day, with previous / next day).
 - **Saving:** edits stay a draft (blue dot) until **Save changes**. Adding or deleting a post saves straight away.
@@ -100,15 +124,15 @@ Setup: run `supabase/11_client_calendar.sql` once in the SQL Editor (after `07_c
 
 ## Attendance (Punch in / Punch out)
 
-Every teammate has a small **Punch in** button in the top bar on every page, with the live time next to it. While punched in it shows a live timer and a status they can change: Working, In a meeting, Break, Lunch or Personal time (Break, Lunch and Personal time count as time away). **Attendance** shows each teammate their own calendar (Month or Year view, January 2026 to three years ahead, with the punch-in time on each day): days present, hours worked, leave days, and a timeline of each day.
+Every teammate has a small **Punch in** button in the top bar on every page, with the live time next to it. While punched in it shows a live timer and a status they can change: Working, In a meeting, Break, Lunch or Personal time (Break, Lunch and Personal time count as time away). **Attendance** (in the menu for teammates) shows each teammate their own calendar (Month or Year view, January 2026 to three years ahead, with the punch-in time on each day): days present, hours worked, leave days, and a timeline of each day.
 
 Anyone still punched in at **6:30 pm India time** is punched out automatically at 18:30, and that day is marked "auto punched out". This runs on the server every 15 minutes (pg_cron) and also whenever someone opens the app.
 
-Only **owner accounts** (owner_emails) see the team pages: `/attendance` (who is working, in a meeting, away, or not in yet) and `/attendance/calendars` (everyone's month at a glance plus each person's calendar). Not even the Developer can see other people's attendance. Run `supabase/06_attendance.sql` once to switch it on.
+Only **owner accounts** (owner_emails) see the team pages, under **Team > Attendance**: `/attendance` (who is working, in a meeting, away, or not in yet) and `/attendance/calendars` (everyone's month at a glance plus each person's calendar). Not even the Developer can see other people's attendance. Run `supabase/06_attendance.sql` once to switch it on.
 
 ## Leave
 
-Teammates apply under **Attendance > Leave** (`/attendance/leave`): dates (from/to), type (**Planned**, **Unplanned** or **Sick**) and a reason explaining why. Every request goes to the Founder, who sees **Attendance > Leave requests** (`/attendance/requests`, owner accounts only) with Approve and Deny (and an optional note). Approved leave shows on the teammate's calendar and the owner's calendars and Today board; requests waiting for approval show striped. Teammates can withdraw a request while it is waiting. Run `supabase/08_leave.sql` once.
+Teammates apply under **Attendance > Leave** (`/attendance/leave`): dates (from/to), type (**Planned**, **Unplanned** or **Sick**) and a reason explaining why. Every request goes to the Founder, who sees **Team > Attendance > Leave requests** (`/attendance/requests`, owner accounts only) with Approve and Deny (and an optional note). Approved leave shows on the teammate's calendar and the owner's calendars and Today board; requests waiting for approval show striped. Teammates can withdraw a request while it is waiting. Run `supabase/08_leave.sql` once.
 
 ## Roles
 

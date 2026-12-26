@@ -1,5 +1,5 @@
 // Tasks > Team load and Tasks > Performance (full access): per person, from the same work items as the boards.
-// "Finished" is the end of the line for each kind: task Shared with client, idea Finalized, copy Sent to client.
+// "Finished" is the end of the line for each kind: task Completed or Delivered, idea Finalized, copy Sent to client.
 import { useMemo, useState } from 'react'
 import { dur, useItems, type Item } from './items'
 import { fmt, iso, isoToOff, labelText, now, toast } from './lib'
@@ -70,7 +70,7 @@ function statsOf(items: Item[], person: string, R: Range) {
   return { done, open, ok, over, rate, avg, verdict, text }
 }
 type Stats = ReturnType<typeof statsOf>
-const why = (o: Stats['open'][number]) => [o.x.due === null ? 'no due date' : (o.late ? 'past due ' : 'due ') + fmt(o.x.due), labelText(o.x.label) || o.x.status, o.x.comment ? 'note: "' + o.x.comment.replace(/\s+/g, ' ').slice(0, 140) + '"' : 'no reason noted'].join(', ')
+const why = (o: Stats['open'][number]) => [o.x.due === null ? 'no due date' : (o.late ? 'past due ' : 'due ') + fmt(o.x.due), o.x.kind === 'task' || o.x.label !== 'To do' ? labelText(o.x.label) : o.x.status, o.x.comment ? 'note: "' + o.x.comment.replace(/\s+/g, ' ').slice(0, 140) + '"' : 'no reason noted'].join(', ')
 
 type Line = ['h' | 'h2' | 'p' | 'li', string]
 interface Report { name: string; s: Stats; lines: Line[] }

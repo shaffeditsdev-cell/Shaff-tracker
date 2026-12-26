@@ -4,6 +4,7 @@
 // even before their details are saved.
 import { useEffect, useMemo, useState } from 'react'
 import { listCalendars, type ClientCalendar } from '../calendar'
+import { showCalendar } from './ContentCalendar'
 import '../styles/clients.css'
 import type { ContentEntry, Task } from '../types'
 import { CPill, DueText, Pill } from './bits'
@@ -14,6 +15,7 @@ import { ClientDrive } from './Drive'
 import { LogoButton } from './ClientLogo'
 import { saveClientLogo, useLogos } from './items'
 import LogoCropper from './LogoCropper'
+import { canSeeBusiness } from '../supa'
 import { useStore } from './store'
 
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -203,7 +205,7 @@ export default function Clients() {
 function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
   isNew?: boolean; start: ClientFields; row: Row | null; onBack: () => void; onSave: (f: ClientFields) => Promise<void>; onDelete?: () => Promise<void>
 }) {
-  const { go, set } = useStore()
+  const { go, set, me } = useStore()
   const [f, setF] = useState<ClientFields>(() => ({ ...blankClient(), ...start }))
   const [busy, setBusy] = useState(false)
   const [cropping, setCropping] = useState(false)
@@ -267,6 +269,7 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
             <label>Monthly fee (₹)<input type="number" min={0} step={500} inputMode="numeric" value={f.monthly_fee ?? ''} placeholder="0"
               onChange={(e) => up('monthly_fee', e.target.value === '' ? null : Math.max(0, Number(e.target.value)))} /></label>
           </div>
+          {!isNew && row?.client && canSeeBusiness(me) && <p className="sub" style={{ margin: 0 }}>A website, branding or other one-time work is not a monthly fee. <button type="button" className="lg-link" onClick={() => { if (!dirty || confirm('Leave without saving your changes?')) { set({ tab: 'business', bizSub: 'income', bizAt: '', cliId: null }, true); window.scrollTo(0, 0) } }}>Add it in Business, under Income</button></p>}
           <div className="cl-svc-pick" role="group" aria-label="Services">
             <span>Services</span>
             <div>{SERV.map((s) => {
@@ -294,7 +297,7 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
             {tasks.length ? <div className="cl-rows">{tasks.slice(0, 30).map((t) => (
               <button key={t.id} className="cl-row" onClick={() => go('tasks', { open: t.id }, false)}>
                 <span className="cl-row-t"><b>{t.title || 'Untitled task'}</b><span className="sub">{t.service} · {whoText(t) || 'Unassigned'} · <DueText t={t} /></span></span>
-                <Pill s={t.status} />
+                <Pill t={t} />
               </button>
             ))}</div> : <p className="empty">No tasks for this client yet.</p>}
           </section>
@@ -323,7 +326,7 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
             <section className="panel">
               <h2>Client calendar</h2>
               <div className="cl-rows">{work.calendars.map((c) => (
-                <button key={c.id} className="cl-row" onClick={() => { set({ tab: 'clients', cliId: null }, true); window.scrollTo(0, 0) }}>
+                <button key={c.id} className="cl-row" onClick={() => { showCalendar(c.id); set({ tab: 'clients', calFor: c.client_name, cliId: null }, true); window.scrollTo(0, 0) }}>
                   <span className="cl-row-t"><b>{c.client_name}</b><span className="sub">{c.months} months{c.share_enabled ? ' · shared with client' : ''}</span></span>
                   <span className="sub">Open →</span>
                 </button>

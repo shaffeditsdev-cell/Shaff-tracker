@@ -61,8 +61,9 @@ export default function Punch() {
       if (what === 'in') { toast('Punched in. Have a great day!'); if (el) burstAt(el) }
       else if (what === 'out') { toast('Punched out. See you tomorrow!'); setOpen(false) }
       else { toast(MSG[what]); setOpen(false) }
-    } catch {
-      toast('Could not update your attendance. Check your connection and try again.')
+    } catch (e) {
+      const m = String((e as Error)?.message || '')
+      toast(/^You are on approved leave/.test(m) ? m + '.' : 'Could not update your attendance. Check your connection and try again.')
     } finally { setBusy(false) }
   }
 

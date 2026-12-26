@@ -1,22 +1,23 @@
 // Demo mode only (npm run demo): stands in for @supabase/supabase-js with sample
+import { syncFee, type Fee } from '../src/app/fees'
 // team and tasks kept in memory. Sign in with a role's short name as the email,
 // e.g. founder@demo, web-developer@demo, coordinator@demo, video-editor@demo, any password. Nothing is saved; reload to reset.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 const day = (n: number) => { const x = new Date(); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10) }
-const P = (id: string, role: string, extra: any = {}) => {
-  return { id, email: id + '@demo', full_name: role, role_title: role, phone: '', services: [], status: 'approved', is_owner: false, viewer: role, created_at: '2026-12-02T10:00:00Z', ...extra }
+const P = (id: string, name: string, role: string, extra: any = {}) => {
+  return { id, email: id + '@demo', full_name: name, role_title: role, phone: '', services: [], status: 'approved', is_owner: false, viewer: role, created_at: '2026-12-02T10:00:00Z', ...extra }
 }
-// One sample account per role, named after the role. Real people sign up once the app is live.
+// One sample account per role, with made-up names. Real people sign up once the app is live.
 const people: any[] = [
   // The Founder signs in as founder@demo and is hi@shaffedits.com, the only account with Client calendars.
-  P('founder', 'Founder & Creative Director', { is_owner: true, viewer: 'Owner', email: 'hi@shaffedits.com' }),
-  P('web-developer', 'Web Developer & Search Marketing Specialist'),
-  P('coordinator', 'Content & Social Media Coordinator'),
-  P('video-editor', 'Video Editor'),
-  P('graphic-designer', 'Graphic Designer'),
-  P('paid-social-intern', 'Web Developer & Paid Social Intern'),
-  P('content-intern', 'Content & Social Media Intern'),
+  P('founder', 'Arjun Rao', 'Founder & Creative Director', { is_owner: true, viewer: 'Owner', email: 'hi@shaffedits.com' }),
+  P('web-developer', 'Meera Nair', 'Web Developer & Search Marketing Specialist'),
+  P('coordinator', 'Kavya Iyer', 'Content & Social Media Coordinator'),
+  P('video-editor', 'Rohan Das', 'Video Editor'),
+  P('graphic-designer', 'Nisha Patel', 'Graphic Designer'),
+  P('paid-social-intern', 'Dev Menon', 'Web Developer & Paid Social Intern'),
+  P('content-intern', 'Tara Singh', 'Content & Social Media Intern'),
 ]
 let nextId = 100
 const T = (title: string, client: string, service: string, owner: string | null, role: string | null, by: string, status: string, due: number) =>
@@ -50,7 +51,7 @@ const tasks: any[] = [
 }
 const comments: any[] = []
 const C = (kind: string, title: string, client: string, format: string, status: string, d: number, body: string) =>
-  ({ id: nextId++, kind, title, client, format, platform: 'Instagram', author: 'Content & Social Media Coordinator', publish_date: day(d), status, body, links: [], idea_id: null, created_at: new Date().toISOString() })
+  ({ id: nextId++, kind, title, client, format, platform: 'Instagram', author: 'Kavya Iyer', publish_date: day(d), status, body, links: [], idea_id: null, created_at: new Date().toISOString() })
 const contentRows: any[] = [
   C('ideation', 'Festive offer: 5 reel concepts', 'Sample client A', 'Reel', 'Finalized', 6, 'Hook 1: "You have 3 days left..."\nHook 2: behind the scenes of the festive menu'),
   C('ideation', 'Customer story carousel', 'Sample client B', 'Carousel', 'Brainstorm', 10, 'Before / after, three slides, quote at the end'),
@@ -59,6 +60,8 @@ const contentRows: any[] = [
 // Colour labels, client logos and status history (25_workflow.sql, 26_task_board.sql).
 ;['Needs attention', '', '', 'Next in line', '', 'Carried forward', 'To be uploaded'].forEach((l, i) => { tasks[i].label = l; tasks[i].created_at = new Date(Date.now() - (i + 2) * 30 * 36e5).toISOString() })
 tasks.forEach((t) => { t.label = t.label || ''; t.stage = null; t.content_id = null })
+// The last few finished pieces: some still to deliver or post. Older ones were finished before this was kept.
+tasks.filter((t) => t.done_on && ['Content', 'Design', 'Video'].includes(t.service)).slice(-9).forEach((t, i) => { t.delivery = i % 3 ? 'Delivered to client' : 'Not delivered'; t.posting = ['Not posted', 'Posted', 'Not for posting'][i % 4 % 3] })
 tasks.unshift({ ...T('Write copy: Trainer spotlight reel script', 'Sample client A', 'Content', 'coordinator', 'Content & Social Media Coordinator', 'founder', 'In progress', 2), label: '', stage: 'Write copy', content_id: contentRows[2].id })
 const logos: any[] = []
 const history: any[] = []
@@ -145,18 +148,44 @@ const sees = (t: any) => { const p = me(); if (!p) return false; return full(p) 
 const listeners: Array<(ev: string, s: any) => void> = []
 const session = () => (me() ? { user: { id: me().id, email: me().email } } : null)
 
-const proposals: any[] = []
+// A website and a monthly plan, for Convert to invoice. Both have the usual 50/25/25 split.
+const proposals: any[] = [{ id: nextId++, client: 'Sample bakery', updated_at: new Date().toISOString(), data: { client: 'Sample bakery', show: { web: true, content: false, ads: false }, web: { selected: 0, plans: [{ name: 'Static website', price: 85000, items: ['Up to 8 pages'], foot: 'Timeline: 3 weeks' }, { name: 'Shopify store', price: 120000, items: ['Up to 40 products', 'Payments and delivery set up'], foot: 'Timeline: 5 weeks' }] } } },
+  { id: nextId++, client: 'Sample client B', updated_at: new Date().toISOString(), data: { client: 'Sample client B', show: { content: true, ads: false }, content: { selected: 1, plans: [{ name: 'Option 1', price: 28000, items: ['8 reels'], foot: '' }, { name: 'Option 2', price: 38000, items: ['11 reels', '5 static posts'], foot: '' }, { name: 'Option 3', price: 52000, items: ['14 reels', '7 static posts', '2 shoot days'], foot: '' }] } } },
+  // No option selected yet, and two services.
+  { id: nextId++, client: 'Sample salon', updated_at: new Date().toISOString(), data: { client: 'Sample salon', show: { content: true, ads: true }, content: { selected: -1, plans: [{ name: 'Option 1', price: 30000, items: ['8 reels'], foot: '' }, { name: 'Option 2', price: 42000, items: ['11 reels'], foot: '' }] }, ads: { selected: 1, plans: [{ name: 'Option 1', price: 12000, items: ['6 ads live'], foot: '' }, { name: 'Option 2', price: null, items: ['12 ads live'], foot: '' }] } } }]
 const leads: any[] = [
   { id: nextId++, name: 'Sample lead café', contact_person: 'Arjun', phone: '+91 90000 11111', email: '', instagram: '@samplecafe', location: 'Chennai', source: 'Instagram', services: ['Content', 'Meta Ads'], budget: 30000, stage: 'Meeting', follow_up: day(-1), notes: 'Wants reels + ads for the new outlet.', created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
   ...([['Sample salon', 'Referral', 'Proposal sent', 45000, 2, 4], ['Sample gym', 'Instagram', 'New', 25000, 0, 1], ['Sample bakery', 'Website', 'Won', 35000, null, 20], ['Sample clinic', 'WhatsApp', 'Lost', 60000, null, 40], ['Sample boutique', 'Instagram', 'Contacted', 20000, 1, 9], ['Sample cafe 2', 'Ads', 'Negotiating', 55000, 3, 14], ['Sample studio', 'Referral', 'Won', 40000, null, 55], ['Sample hotel', 'Cold outreach', 'New', 90000, 0, 3], ['Sample store', 'Instagram', 'Meeting', 30000, -2, 25], ['Sample school', 'Website', 'Lost', 50000, null, 70]] as const)
     .map(([name, source, stage, budget, f, a]) => ({ id: nextId++, name, contact_person: '', phone: '', email: '', instagram: '', location: 'Chennai', source, services: ['Content'], budget, stage, follow_up: f === null ? null : day(f), notes: '', created_at: new Date(Date.now() - a * 864e5).toISOString(), updated_at: new Date().toISOString() })),
 ]
 const clients: any[] = [
-  { id: nextId++, name: 'Sample client A', contact_person: 'Priya', phone: '+91 98765 43210', email: 'priya@example.com', instagram: '@sampleclienta', website: 'example.com', location: 'Chennai', services: ['Content', 'Video', 'Website'], monthly_fee: 45000, start_date: '2026-06-01', status: 'Active', notes: '', updated_at: new Date().toISOString() },
-  ...([['Sample client B', 38000, 'Active', ['Content', 'Design']], ['Sample client C', 52000, 'Active', ['Meta Ads', 'Content', 'SEO']], ['Sample client D', 30000, 'Onboarding', ['Website']], ['Sample client E', 25000, 'Paused', ['Content']]] as const)
-    .map(([name, fee, status, services]) => ({ id: nextId++, name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: 'Chennai', services: [...services], monthly_fee: fee, start_date: '2026-09-01', status, notes: '', updated_at: new Date().toISOString() })),
+  { id: nextId++, name: 'Sample client A', contact_person: 'Priya', phone: '+91 98765 43210', email: 'priya@example.com', instagram: '@sampleclienta', website: 'example.com', location: 'Chennai', services: ['Content', 'Video', 'Website'], monthly_fee: null, start_date: '2025-10-01', status: 'Active', notes: '', updated_at: new Date().toISOString() },
+  ...([['Sample client B', null, 'Active', ['Content', 'Design']], ['Sample client C', null, 'Active', ['Meta Ads', 'Content', 'SEO']], ['Sample client D', null, 'Onboarding', ['Website']], ['Sample client E', null, 'Paused', ['Content']]] as const)
+    .map(([name, fee, status, services]) => ({ id: nextId++, name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: 'Chennai', services: [...services], monthly_fee: fee, start_date: '2026-02-01', status, notes: '', updated_at: new Date().toISOString() })),
 ]
+// Two clients have a calendar already; the others start with none.
+;([['Sample client A', 0, 3, ['Founder story', 'Festive offer', 'Behind the scenes', '5 tips carousel', 'Q&A stories']], ['Sample client C', 1, 6, []]] as Array<[string, number, number, string[]]>).forEach(([client_name, ahead, months, titles]) => {
+  const n = new Date(), s = new Date(n.getFullYear(), n.getMonth() + ahead, 1), id = nextId++
+  const at = (d: number) => s.getFullYear() + '-' + String(s.getMonth() + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0')
+  calendars.push({ id, client_name, start_month: at(1), months, share_token: 'demo' + id, share_enabled: false })
+  for (let m = 1; m <= months; m++) for (let w = 1; w <= 4; w++) ['Reel', 'Static', 'Reel', 'Carousel', 'Stories'].forEach((content_type, i) => {
+    const title = m === 1 && w === 1 ? titles[i] || '' : ''
+    calItems.push({ calendar_id: id, month_no: m, week_no: w, slot: i + 1, content_type, title, reel_date: null, post_date: title ? at(i + 2) : null, caption: '', notes: '', status: title ? 'Approved' : 'Planned' })
+  })
+})
 const hrDocs: any[] = []
+// Pay and other money (29_business_money.sql): all empty, so Business starts at ₹0.
+const teamPay: any[] = []
+const bizProjects: any[] = []
+const bizInvoices: any[] = []
+const businessMoney: any[] = []
+const bizFees: Fee[] = []
+const bizLock: any[] = []
+const bizLog: any[] = []
+const BIZ = ['team_pay', 'business_money', 'business_projects', 'business_invoices']
+const logBiz = (source: string, action: string, was: any, now_is: any) => { if (BIZ.includes(source)) bizLog.unshift({ id: nextId++, source, item_id: (now_is || was).id, action, was, now_is, by_id: meId(), at: new Date().toISOString() }) }
+const clientFee = (c: any) => { bizFees.splice(0, bizFees.length, ...syncFee([...bizFees], c, todayYmd().slice(0, 7))) }
+const bizViewer = () => ['hi@shaffedits.com', 'adhi@shaffedits.com'].includes(me()?.email)
 const driveFiles: any[] = []
 const clientDrive: any[] = []
 function table(name: string): any[] {
@@ -165,7 +194,17 @@ function table(name: string): any[] {
   if (name === 'client_drive') return clientDrive
   if (name === 'proposals') return full(me()) ? proposals : []
   if (name === 'leads') return full(me()) ? leads : []
-  if (name === 'hr_documents') return full(me()) ? hrDocs : []
+  if (name === 'hr_documents') return ['hi@shaffedits.com', 'adhi@shaffedits.com'].includes(me()?.email) ? hrDocs : []
+  if (name === 'deleted_items') return full(me()) ? deleted : []
+  if (name === 'task_changes') return taskChanges
+  if (name === 'app_settings') return settings
+  if (name === 'business_fees') return bizViewer() ? bizFees : []
+  if (name === 'business_lock') return bizViewer() ? bizLock : []
+  if (name === 'business_log') return bizViewer() ? bizLog : []
+  if (name === 'team_pay') return bizViewer() ? teamPay : []
+  if (name === 'business_projects') return bizViewer() ? bizProjects : []
+  if (name === 'business_invoices') return bizViewer() ? bizInvoices : []
+  if (name === 'business_money') return bizViewer() ? businessMoney : []
   if (name === 'clients') return full(me()) ? clients : []
   if (name === 'profiles') return full(me()) ? people : people.filter((p) => p.id === meId())
   if (name === 'tasks') return tasks.filter(sees)
@@ -183,8 +222,12 @@ function table(name: string): any[] {
   if (name === 'member_sessions') return full(me()) ? sessions : sessions.filter((x) => x.user_id === meId())
   return []
 }
+// 30_loophole_fixes.sql: deleted things are kept, due-date moves are logged, and the Founder's settings.
+const deleted: any[] = []
+const taskChanges: any[] = []
+const settings: any[] = []
 const taskRefs: any[] = [] // 27_task_refs.sql
-const store = (name: string) => (name === 'task_refs' ? taskRefs : name === 'hr_documents' ? hrDocs : name === 'drive_files' ? driveFiles : name === 'client_drive' ? clientDrive : name === 'leads' ? leads : name === 'clients' ? clients : name === 'proposals' ? proposals : name === 'meetings' ? meetings : name === 'content_entries' ? contentRows : name === 'client_calendars' ? calendars : name === 'calendar_items' ? calItems : name === 'profiles' ? people : name === 'tasks' ? tasks : name === 'task_comments' ? comments : invites)
+const store = (name: string) => (name === 'app_settings' ? settings : name === 'team_pay' ? teamPay : name === 'business_money' ? businessMoney : name === 'business_projects' ? bizProjects : name === 'business_invoices' ? bizInvoices : name === 'task_refs' ? taskRefs : name === 'hr_documents' ? hrDocs : name === 'drive_files' ? driveFiles : name === 'client_drive' ? clientDrive : name === 'leads' ? leads : name === 'clients' ? clients : name === 'proposals' ? proposals : name === 'meetings' ? meetings : name === 'content_entries' ? contentRows : name === 'client_calendars' ? calendars : name === 'calendar_items' ? calItems : name === 'profiles' ? people : name === 'tasks' ? tasks : name === 'task_comments' ? comments : invites)
 
 function from(name: string) {
   let op = 'select'
@@ -202,6 +245,8 @@ function from(name: string) {
     in: (k: string, v: any[]) => { cmp.push((x) => v.includes(x[k])); return q },
     maybeSingle: () => { one = true; return q }, single: () => { one = true; return q },
     upsert: (rows: any) => {
+      if (name === 'business_lock') { bizLock.splice(0, 1, rows); return q }
+      if (name === 'app_settings') { const hit = settings.find((x) => x.key === rows.key); if (hit) Object.assign(hit, rows); else settings.push({ ...rows }); return q }
       if (name === 'client_drive') { const hit = clientDrive.find((x) => x.client_key === rows.client_key); if (hit) Object.assign(hit, rows); else clientDrive.push({ ...rows }); return q }
       if (name === 'client_logos') { if (OLD) { op = 'denied'; return q } const hit = logos.find((x) => x.client_key === rows.client_key); if (hit) Object.assign(hit, rows); else logos.push({ ...rows }); return q }
       if (!calOwner()) { op = 'denied'; return q }
@@ -218,6 +263,7 @@ function from(name: string) {
       let data: any
       if (OLD && name === 'tasks' && (/co_roles/.test(cols) || (patch && 'co_roles' in patch))) return Promise.resolve({ data: null, error: { code: '42703', message: 'column tasks.co_owner_ids does not exist' } }).then(res, rej)
       if (op === 'update' && patch && 'id' in patch) return Promise.resolve({ data: null, error: { code: '428C9', message: 'column "id" can only be updated to DEFAULT' } }).then(res, rej) // like the real database
+      if (OLD && name === 'tasks' && (/delivery/.test(cols) || (patch && 'delivery' in patch))) return Promise.resolve({ data: null, error: { code: '42703', message: 'column tasks.delivery does not exist' } }).then(res, rej)
       if (OLD && name === 'task_refs') return Promise.resolve({ data: null, error: { code: '42P01', message: 'relation public.task_refs does not exist' } }).then(res, rej)
       if (OLD && (name === 'client_logos' || name === 'status_history' || (name === 'tasks' && (/label/.test(cols) || (patch && 'label' in patch))))) return Promise.resolve({ data: null, error: { code: '42703', message: name === 'tasks' ? 'column tasks.label does not exist' : 'relation public.' + name + ' does not exist' } }).then(res, rej)
       if (op === 'denied' || (op === 'insert' && CAL_TABLES.includes(name) && !calOwner())) {
@@ -231,14 +277,27 @@ function from(name: string) {
             : name === 'drive_files' || name === 'task_refs' ? { id: nextId++, added_by: p.id, added_at: new Date().toISOString(), ...patch }
             : name === 'proposals' || name === 'clients' || name === 'leads' || name === 'hr_documents' ? { id: nextId++, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...patch }
             : { id: nextId++, created_by: p.id, created_at: new Date().toISOString(), done_on: null, notes: '', ...patch }
+        if (name === 'business_money') {
+          const same = (x: any) => x.type === 'client' && (data.project_id ? x.project_id === data.project_id : !x.project_id && x.client_id === data.client_id && (x.for_month || x.month) === (data.for_month || data.month))
+          const paid = businessMoney.filter(same).reduce((t, x) => t + x.amount - x.gst + (x.waived || 0), 0)
+          if (data.type === 'client' && data.paid_before !== undefined && Math.abs(paid - data.paid_before) > 0.01) return Promise.resolve({ data: null, error: { message: 'Money for this was recorded a moment ago, maybe on another device. Reload to see it' } }).then(res, rej)
+          delete data.paid_before
+        }
         store(name).unshift(data)
+        logBiz(name, 'insert', null, { ...data })
+        if (name === 'clients') clientFee(data)
       } else {
         const rows = table(name).filter((x) => filt.every(([k, v]) => x[k] === v) && cmp.every((f) => f(x)))
         // Like the database trigger: every status change is kept.
         if (op === 'update' && patch.status && (name === 'tasks' || name === 'content_entries')) rows.forEach((x) => { if (x.status !== patch.status) history.push({ id: nextId++, kind: name === 'tasks' ? 'task' : 'content', item_id: x.id, from_status: x.status, to_status: patch.status, changed_by: meId(), changed_at: new Date().toISOString() }) })
         if (op === 'update' && name === 'tasks') ((window as any).demoWrites ||= []).push(patch) // for checks
+        if (op === 'update' && name === 'tasks' && patch.due) rows.forEach((x) => { if (x.title && x.due !== patch.due) taskChanges.push({ id: nextId++, task_id: x.id, field: 'due', was: x.due, now_is: patch.due, changed_by: meId(), changed_at: new Date().toISOString() }) })
+        const was = rows.map((x) => ({ ...x }))
         if (op === 'update') rows.forEach((x) => Object.assign(x, patch, name === 'proposals' || name === 'clients' || name === 'leads' || name === 'hr_documents' ? { updated_at: new Date().toISOString() } : {}))
+        if (op === 'delete') rows.forEach((x) => { const title = x.title || x.name || x.client || ''; if (title && ['tasks', 'content_entries', 'proposals', 'clients', 'leads', 'hr_documents'].includes(name)) deleted.unshift({ id: nextId++, source: name, title, row: x, restored_at: null, deleted_by: meId(), deleted_at: new Date().toISOString() }) })
         if (op === 'delete') { const s = store(name); rows.forEach((x) => s.splice(s.indexOf(x), 1)) }
+        if (op !== 'select') rows.forEach((x, i) => logBiz(name, op, was[i], op === 'delete' ? null : { ...x }))
+        if (op === 'update' && name === 'clients') rows.forEach(clientFee)
         if (op === 'delete' && name === 'tasks') rows.forEach((x) => { for (let i = taskRefs.length - 1; i >= 0; i--) if (taskRefs[i].task_id === x.id) taskRefs.splice(i, 1) })
         data = one ? rows[0] || null : part ? rows.slice(part[0], part[1] + 1) : rows
       }
@@ -305,13 +364,23 @@ export function createClient() {
         if (leaves.some((x) => x.user_id === p.id && ['Pending', 'Approved'].includes(x.status) && x.start_date <= r.end_date && x.end_date >= r.start_date)) return { data: null, error: { message: 'You already have leave on some of these dates' } }
         leaves.unshift(r); return { data: r, error: null }
       }
-      if (fn === 'cancel_leave' && p) { const r = leaves.find((x) => x.id === args.p_id && x.user_id === p.id && x.status === 'Pending'); if (r) r.status = 'Cancelled'; return { data: null, error: null } }
+      if (fn === 'cancel_leave' && p) { const r = leaves.find((x) => x.id === args.p_id && x.user_id === p.id && (x.status === 'Pending' || (x.status === 'Approved' && x.start_date > todayYmd()))); if (r) r.status = 'Cancelled'; return { data: null, error: null } }
       if (fn === 'decide_leave' && p) {
         if (!p.is_owner) return { data: null, error: { message: 'Only the Founder can approve leave' } }
-        const r = leaves.find((x) => x.id === args.p_id && x.status === 'Pending')
+        const r = leaves.find((x) => x.id === args.p_id && x.status !== 'Cancelled' && x.status !== (args.p_approve ? 'Approved' : 'Denied'))
         if (!r) return { data: null, error: { message: 'This request was already decided or withdrawn' } }
         r.status = args.p_approve ? 'Approved' : 'Denied'; r.decided_at = new Date().toISOString(); r.decision_note = args.p_note || ''
         return { data: r, error: null }
+      }
+      if (fn === 'restore_deleted') { const d = deleted.find((x) => x.id === args.p_id); store(d.source).unshift(d.row); d.restored_at = new Date().toISOString(); return { data: null, error: null } }
+      if (fn === 'fix_punch_out') {
+        if (!p?.is_owner) return { data: null, error: { message: 'Only the Founder can correct attendance' } }
+        const r = attendance.find((x) => x.id === args.p_id)
+        if (args.p_out < r.punch_in) return { data: null, error: { message: 'Pick a time after they punched in, on the same day' } }
+        r.punch_out = args.p_out; r.fixed_by = p.id
+        for (let i = attStatus.length - 1; i >= 0; i--) if (attStatus[i].attendance_id === r.id && attStatus[i].started_at >= args.p_out) attStatus.splice(i, 1)
+        const last = attStatus.filter((x) => x.attendance_id === r.id).pop(); if (last) last.ended_at = args.p_out
+        return { data: null, error: null }
       }
       if (fn === 'auto_punch_out') {
         for (const r of attendance.filter((x) => !x.punch_out)) {
@@ -353,6 +422,14 @@ export function createClient() {
       }
     },
     auth: {
+      // Two-step sign-in: any 6 digits work in the demo.
+      mfa: {
+        getAuthenticatorAssuranceLevel: async () => ({ data: { currentLevel: 'aal1', nextLevel: 'aal1' }, error: null }),
+        listFactors: async () => ({ data: { all: [], totp: [] }, error: null }),
+        enroll: async () => ({ data: { id: 'f1', totp: { qr_code: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg"/>', secret: 'DEMO KEY', uri: 'otpauth://totp/demo' } }, error: null }),
+        challengeAndVerify: async () => ({ data: {}, error: null }), unenroll: async () => ({ data: {}, error: null }),
+      },
+      refreshSession: async () => ({ data: {}, error: null }),
       getSession: async () => ({ data: { session: session() } }),
       onAuthStateChange: (cb: any) => { listeners.push(cb); return { data: { subscription: { unsubscribe() {} } } } },
       signInWithPassword: async ({ email }: any) => {

@@ -148,7 +148,7 @@ export default function TeamLoad({ L, people }: { L: Task[]; people: string[] })
           <span className="tl-facts sub">
             <Go tab="tasks" p={{ fPerson: x.name }}>Assigned <b className="num">{x.t.total}</b></Go>
             <Go tab="tasks" p={{ fPerson: x.name, fStatus: 'Open' }}>Open <b className="num">{x.t.open}</b></Go>
-            <Go tab="tasks" p={{ fPerson: x.name, fStatus: 'Shared with client' }}>Completed <b className="num">{x.t.done}</b></Go>
+            <Go tab="tasks" p={{ fPerson: x.name, fStatus: 'Finished' }}>Completed <b className="num">{x.t.done}</b></Go>
             {x.t.late > 0 && <Go tab="tasks" p={{ fPerson: x.name, fStatus: 'Overdue' }} className="go late">Overdue <b className="num">{x.t.late}</b></Go>}
           </span>
         </div>

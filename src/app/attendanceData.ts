@@ -42,7 +42,13 @@ export interface DaySummary {
   segments: Array<{ status: WorkStatus; start: Date; end: Date }>
   punches: Array<{ in: Date; out: Date | null }>
   current: WorkStatus | null
+  /** The punch the app closed, for the Founder to correct. */
+  auto?: { id: number; out: Date; seen: Date | null; fixed: boolean }
+  /** What they punched in with, e.g. iPhone. */
+  devices: string[]
 }
+
+const deviceName = (ua: string) => (/iPhone/.test(ua) ? 'iPhone' : /iPad/.test(ua) ? 'iPad' : /Android/.test(ua) ? 'Android phone' : /Windows/.test(ua) ? 'Windows computer' : /Macintosh/.test(ua) ? 'Mac' : ua ? 'Another device' : '')
 
 /** Group punches by person and day, splitting time by status. */
 export function summarize(rows: AttendanceRow[], statuses: StatusRow[], now = Date.now()): DaySummary[] {
@@ -55,7 +61,7 @@ export function summarize(rows: AttendanceRow[], statuses: StatusRow[], now = Da
     const pin = new Date(r.punch_in)
     const pout = r.punch_out ? new Date(r.punch_out) : null
     if (!d) {
-      d = { day: r.day, userId: r.user_id, firstIn: pin, lastOut: pout, open: false, missedOut: false, worked: 0, away: 0, byStatus: {}, segments: [], punches: [], current: null }
+      d = { day: r.day, userId: r.user_id, firstIn: pin, lastOut: pout, open: false, missedOut: false, worked: 0, away: 0, byStatus: {}, segments: [], punches: [], current: null, devices: [] }
       map.set(key, d)
     }
     if (pin < d.firstIn) d.firstIn = pin
@@ -63,7 +69,12 @@ export function summarize(rows: AttendanceRow[], statuses: StatusRow[], now = Da
     d.punches.push({ in: pin, out: pout })
     if (!pout) d.open = true
     const segs = byAtt.get(r.id) || []
-    if (r.auto_out) d.missedOut = true
+    if (r.auto_out && pout) {
+      d.missedOut = !r.fixed_by
+      d.auto = { id: r.id, out: pout, seen: r.last_seen ? new Date(r.last_seen) : null, fixed: !!r.fixed_by }
+    }
+    const dev = deviceName(r.device || '')
+    if (dev && !d.devices.includes(dev)) d.devices.push(dev)
     if (!segs.length) {
       const ms = (pout ? pout.getTime() : now) - pin.getTime()
       d.worked += ms

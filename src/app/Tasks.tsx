@@ -1,13 +1,13 @@
 // Tasks: the task editor and comments (the boards are in Board.tsx).
 import { useIsPresent } from 'motion/react'
-import { useRef, useState } from 'react'
-import { FOUNDER, ROLES, tasksHaveLabel, tasksHaveStage, tasksHaveTeam, tasksHaveTime } from '../supa'
+import { useEffect, useRef, useState } from 'react'
+import { FOUNDER, ROLES, taskChanges, type TaskChange, tasksHaveDelivery, tasksHaveLabel, tasksHaveStage, tasksHaveTeam, tasksHaveTime } from '../supa'
 import type { Comment, Task } from '../types'
-import { dur, fromTask, labelFor } from './items'
+import { dur, fromTask } from './items'
 import Board from './Board'
 import { ClientInput, SavedFlash } from './bits'
 import MultiPick from './MultiPick'
-import { ago, burstAt, cheer, iso, isDone, joinNames, labelColor, LABELS, labelText, pipeFor, SERV, stageOf, STAT, toast } from './lib'
+import { ago, burstAt, cheer, DELIVERY, deliveryOf, hasDelivery, POSTING, postingOf, stageText, stateName, DROPPED, fmtD, iso, isDone, isSignedOff, joinNames, labelColor, labelText, moveTo, pipeFor, SERV, stageOf, STAT, statesFor, taskState, toast } from './lib'
 import { DriveAttachments } from './Drive'
 import TaskRefs from './TaskRefs'
 import { NO_CLIENT } from './nav'
@@ -98,41 +98,41 @@ function Comments({ t }: { t: Task }) {
 export const REMINDERS: Array<[number, string]> = [[0, 'No reminder'], [10, '10 minutes before'], [30, '30 minutes before'], [60, '1 hour before'], [120, '2 hours before'], [1440, '1 day before']]
 export const fmtTime = (hm: string) => { const [h, m] = hm.split(':').map(Number); return (h % 12 || 12) + ':' + String(m).padStart(2, '0') + (h < 12 ? ' am' : ' pm') }
 
-/** Label picker. Completed, Delivered and Work in progress also move the status, so the two never disagree. */
-function LabelPick({ t, ed }: { t: Task; ed: boolean }) {
-  const { setTField } = useStore()
+/** The task's one Status. Completed finishes it, whoever on the task picks it. */
+function StatusPick({ t, ed, signs }: { t: Task; ed: boolean; signs: boolean }) {
+  const { setTState } = useStore()
   const [open, setOpen] = useState(false)
-  const now = labelFor(t.label, isDone(t), t.status)
-  function pick(name: string) {
+  const now = taskState(t)
+  // Without the database step for labels, only the statuses that need none.
+  const names = statesFor(t, signs).filter((n) => tasksHaveLabel || n === now || !moveTo(t, n).label)
+  function pick(name: string, el: HTMLElement) {
     setOpen(false)
     if (name === now) return
-    const done = name === 'Completed' || name === 'Deliverables'
-    if (done && !isDone(t)) setTField('status', STAT[4])
-    else if (name === 'Work in progress' && t.status !== STAT[1]) setTField('status', STAT[1])
-    else if (!done && isDone(t) && name !== 'To be uploaded') setTField('status', STAT[0])
-    else if (!name && t.status === STAT[1]) setTField('status', STAT[0]) // In progress always shows as Work in progress
-    // The two labels that only repeat the status are not saved.
-    setTField('label', name === 'Completed' || name === 'Work in progress' ? '' : name)
-    if (done && !isDone(t)) toast(cheer(STAT[4], joinNames(t.owners)))
+    if (name === 'Completed') burstAt(el)
+    setTState(t.id, name)
+    toast(cheer(name, joinNames(t.owners)))
   }
-  const dot = (n: string) => <i style={{ background: labelColor(n) || '#fff' }} aria-hidden="true" />
+  const dot = (n: string) => <i style={{ background: labelColor(n) }} aria-hidden="true" />
   return (
     <div className="tb-label">
-      <span className="tb-label-k" id="lblk">Label</span>
-      <button type="button" className="tb-opt" disabled={!ed} aria-expanded={open} aria-labelledby="lblk lblv" onClick={() => setOpen(!open)}>{dot(now)}<span id="lblv">{labelText(now) || 'No label'}</span><span aria-hidden="true">▾</span></button>
-      {open && <div className="tb-opts">{['', ...LABELS.map((l) => l.name)].map((n) => <button key={n} type="button" className="tb-opt" aria-pressed={n === now} onClick={(e) => { if ((n === 'Completed' || n === 'Deliverables') && !isDone(t)) burstAt(e.currentTarget); pick(n) }}>{dot(n)}{labelText(n) || 'No label'}{n === now ? ' ✓' : ''}</button>)}</div>}
+      <span className="tb-label-k" id="lblk">Status</span>
+      <button type="button" className="tb-opt" disabled={!ed || names.length < 2} aria-expanded={open} aria-labelledby="lblk lblv" onClick={() => setOpen(!open)}>{dot(now)}<span id="lblv">{labelText(now)}</span>{ed && names.length > 1 && <span aria-hidden="true">▾</span>}</button>
+      {open && <div className="tb-opts">{names.map((n) => <button key={n} type="button" className="tb-opt" aria-pressed={n === now} onClick={(e) => pick(n, e.currentTarget)}>{dot(n)}{labelText(n)}{n === now ? ' ✓' : ''}</button>)}</div>}
     </div>
   )
 }
 
 /** How long the task has been open, when it was assigned and when it was finished. */
 function TimeTracking({ t }: { t: Task }) {
-  const { statusLog } = useStore()
+  const { statusLog, names } = useStore()
+  const [moves, setMoves] = useState<TaskChange[]>([])
+  useEffect(() => { taskChanges(t.id).then(setMoves).catch(() => {}) }, [t.id])
   const x = fromTask(t, () => '', statusLog)
   const at = (ms: number) => new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
   return (
     <div className="tb-track"><h3>Time tracking</h3>
       <div className="tb-stats"><span><b>{dur(x.total)}</b>{x.done ? 'Total time' : 'Time so far'}</span><span><b>{at(x.from)}</b>Added</span><span><b>{x.end ? at(x.end) : 'Still open'}</b>Completed</span></div>
+      {moves.length > 0 && <ul className="sub">{moves.map((m) => <li key={m.id}>{m.field === 'due' ? 'Due date moved from ' + fmtD(m.was) + ' to ' + fmtD(m.now_is) : m.now_is === DROPPED ? 'Dropped' : 'Picked up again'} by {(m.changed_by && names.nameById[m.changed_by]) || 'someone'}, {at(Date.parse(m.changed_at))}</li>)}</ul>}
     </div>
   )
 }
@@ -155,7 +155,7 @@ function CalNote({ t }: { t: Task }) {
 }
 
 function TaskEditor({ t }: { t: Task }) {
-  const { me, ui, set, assigner, canEditT, setTField, pickWho, waitsForMe, claimTask, removeTask, PEOPLE, flushT, closeEditor, postComment, names } = useStore()
+  const { me, ui, set, assigner, canEditT, canReviewT, setTField, pickWho, waitsForMe, claimTask, removeTask, PEOPLE, flushT, closeEditor, postComment, names } = useStore()
   const [finishing, setFinishing] = useState(false)
   const settleRefs = useRef<(() => Promise<boolean>) | null>(null)
   const isNew = ui.fresh === 't' + t.id
@@ -163,6 +163,10 @@ function TaskEditor({ t }: { t: Task }) {
   const [deleting, setDeleting] = useState(false)
   const ed = canEditT(t)
   const pick = ed && assigner
+  // Whoever does the work hands it in for review; whoever gave it signs it off and owns the due date.
+  const signs = ed && canReviewT(t)
+  const signedOff = !signs && (isSignedOff(t.status) || t.label === DROPPED)
+  const may = (status: string | null) => signs || status === t.status || !status || !isSignedOff(status)
   // Assigners pick a role and/or a person; everyone else sees who it is with.
   const inRole = (n: string) => t.roles.includes(PEOPLE[n])
   const everyone = Object.entries(names.idByName).filter(([n]) => n in PEOPLE).map(([n, id]) => ({ id, name: n, sub: PEOPLE[n] === n ? '' : PEOPLE[n] || '' }))
@@ -193,16 +197,6 @@ function TaskEditor({ t }: { t: Task }) {
     } finally { setMarking(false) }
   }
   const pipe = pipeFor(t.service)
-  const field = (f: 'service' | 'status', list: string[]) => (
-    <select value={t[f]} disabled={!ed} onChange={(e) => {
-      const el = e.target
-      setTField(f, el.value)
-      if (f === 'status') {
-        toast(cheer(el.value, joinNames(t.owners)))
-        if (el.value === STAT[4]) burstAt(el)
-      }
-    }}>{(list.includes(t[f]) ? list : [t[f], ...list]).map((x) => <option key={x}>{x}</option>)}</select>
-  )
   /** Confirm: save and go back. New tasks are assigned; edits are saved. */
   async function finish(el: HTMLElement) {
     if (!t.title.trim()) { toast('Give the task a name first.'); (document.querySelector('.editor .ttl') as HTMLInputElement | null)?.focus(); return }
@@ -248,36 +242,40 @@ function TaskEditor({ t }: { t: Task }) {
             <button className="btn" onClick={() => claimTask(t.id)}>I'll take it</button>
           </div>
         )}
-        {doer && !finishedAlready && (
+        {doer && !finishedAlready && (signs || t.label !== DROPPED) && (
           <div className="callout finish-callout">
-            <div><b>Done with this task?</b><div className="sub">Add your finished files below (from Drive or your computer), then tap Task finished. It goes to In review{giver ? ' for ' + giver.split(' ')[0] : ''}.</div></div>
+            <div><b>Done with this task?</b><div className="sub">Add your finished files below (from Drive or your computer), then tap Task finished. It goes to In review{giver ? ' for ' + giver.split(' ')[0] : ''}. No review needed? Set the Status to Completed instead.</div></div>
             <button className="btn" disabled={marking} onClick={(e) => markFinished(e.currentTarget)}>{marking ? 'Saving…' : '✓ Task finished'}</button>
           </div>
         )}
         {doer && finishedAlready && !isDone(t) && (
-          <div className="callout"><div><b>You marked this finished.</b><div className="sub">It is {t.status.toLowerCase()}{giver ? ' with ' + giver.split(' ')[0] : ''}. You can still add files below.</div></div></div>
+          <div className="callout"><div><b>You marked this finished.</b><div className="sub">It is {labelText(taskState(t)).toLowerCase()}{giver ? ' with ' + giver.split(' ')[0] : ''}. You can still add files below.</div></div></div>
         )}
         <label>Task<input className="ttl" value={t.title} placeholder="e.g. Instagram feed designs x12" disabled={!ed} onChange={(e) => setTField('title', e.target.value)} /></label>
         <div className="fields">
           <label>Client<ClientInput value={t.client} disabled={!ed} clients={clients} onChange={(v) => setTField('client', v)} /></label>
-          <label>Service{field('service', SERV)}</label>
+          <label>Service<select value={t.service} disabled={!ed} onChange={(e) => setTField('service', e.target.value)}>{(SERV.includes(t.service) ? SERV : [t.service, ...SERV]).map((x) => <option key={x}>{x}</option>)}</select></label>
           <MultiPick label="For role" empty="No role" options={roles} on={t.roles} disabled={!pick} many={tasksHaveTeam} onToggle={(r) => pickWho('role', r)} />
           <MultiPick label="Assigned to" end empty={t.roles.length ? 'Anyone with ' + (t.roles.length > 1 ? 'these roles' : 'this role') : 'Unassigned'} options={everyone} on={t.owner_ids} disabled={!pick} many={tasksHaveTeam} onToggle={(id) => pickWho('person', id)} />
-          <label>Due date<input type="date" value={iso(t.due)} disabled={!ed} onChange={(e) => setTField('due', e.target.value)} /></label>
-          {tasksHaveTime && <label>Time<input type="time" title="Optional. Leave empty for 10:00 am" value={t.time} disabled={!ed} onChange={(e) => setTField('time', e.target.value)} /></label>}
+          <label>Due date<input type="date" value={iso(t.due)} disabled={!signs} onChange={(e) => setTField('due', e.target.value)} /></label>
+          {tasksHaveTime && <label>Time<input type="time" title="Optional. Leave empty for 10:00 am" value={t.time} disabled={!signs} onChange={(e) => setTField('time', e.target.value)} /></label>}
           {tasksHaveTime && <label>Reminder<select value={t.reminder} disabled={!ed} onChange={(e) => setTField('reminder', e.target.value)}>
             {REMINDERS.map(([m, l]) => <option key={m} value={m}>{l}</option>)}
           </select></label>}
-          {tasksHaveStage && pipe && <label>Stage<select value={stageOf(t)} disabled={!ed} onChange={(e) => {
+          {tasksHaveStage && pipe && <label>Stage<select value={stageOf(t)} disabled={!ed || signedOff} onChange={(e) => {
             const el = e.target
             setTField('stage', el.value)
-            toast(el.value + ' · ' + (pipe.stages.find(([x]) => x === el.value)?.[1] || ''))
+            toast(stageText(t.service, el.value) + ' · ' + stateName(pipe.stages.find(([x]) => x === el.value)?.[1] || ''))
             if (el.value === pipe.stages[pipe.stages.length - 1][0]) burstAt(el)
-          }}>{pipe.stages.map(([x]) => <option key={x}>{x}</option>)}</select></label>}
-          <label>Status{field('status', STAT)}</label>
+          }}>{pipe.stages.filter(([, st]) => may(st)).map(([x]) => <option key={x} value={x}>{stageText(t.service, x)}</option>)}</select></label>}
         </div>
         {t.owners.length > 0 && openRoles.length > 0 && <p className="cal-note">Nobody is picked for {joinNames(openRoles)}, so everyone with {openRoles.length > 1 ? 'those roles' : 'that role'} gets this task too.</p>}
-        {tasksHaveLabel && <LabelPick t={t} ed={ed} />}
+        <StatusPick t={t} ed={ed} signs={signs} />
+        {tasksHaveDelivery && hasDelivery(t.service) && <div className="fields tb-hand">
+          <label>Delivery status<select value={deliveryOf(t)} disabled={!signs} onChange={(e) => { setTField('delivery', e.target.value); toast(cheer(e.target.value, joinNames(t.owners))) }}>{DELIVERY.map((x) => <option key={x}>{x}</option>)}</select></label>
+          <label>Posting status<select value={postingOf(t)} disabled={!ed} onChange={(e) => { setTField('posting', e.target.value); toast(cheer(e.target.value, '')) }}>{!postingOf(t) && <option value="">Not set</option>}{POSTING.map((x) => <option key={x}>{x}</option>)}</select></label>
+        </div>}
+        {ed && !signs && <p className="cal-note">{giver ? giver.split(' ')[0] : 'Whoever gave you this task'} approves it, marks it delivered and sets the due date. {isDone(t) ? 'Only they can open it again.' : 'If it needs no review, pick Completed and it is done.'}</p>}
         {tasksHaveTime && t.owner_ids.length > 0 && <CalNote t={t} />}
         <label>Notes or brief<textarea style={{ minHeight: 160 }} placeholder="Add the brief, or anything the team should know." disabled={!ed} value={t.notes} onChange={(e) => setTField('notes', e.target.value)} /></label>
         <TaskRefs key={t.id} id={t.id} canEdit={ed} settle={settleRefs} />

@@ -2,12 +2,14 @@
 // The side panel holds every editable part; the preview beside it is the PDF, page by page.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { createRoot } from 'react-dom/client'
 import '../styles/proposals.css'
 import { SaveToDrive } from './Drive'
 import { toast } from './lib'
+import type { Invoice } from './moneyData'
+import { nodeToPdf, PAGE_H, PAGE_W } from './pagePdf'
+import { canSeeBusiness } from '../supa'
 import {
-  createProposal, deleteProposal, listProposals, logoFromFile, money, PAGE_MODES, PAGES, periodDate, saveProposal, SCOPE_NAMES, scopeKeys, SERVICES, storageMode, template, unifiedPages,
+  createProposal, deleteProposal, listProposals, logoFromFile, money, NewerProposal, PAGE_MODES, PAGES, periodDate, saveProposal, SCOPE_NAMES, scopeKeys, SERVICES, storageMode, template, unifiedPages,
   newBlock, newCustomPage, uid,
   type Bg, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ScopePage,
 } from './proposalData'
@@ -26,8 +28,26 @@ function nextPeriod(): [string, string] {
 }
 const ago = (s: string) => new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
 
+const noDelete = (e: unknown) => (/has an invoice/i.test((e as Error)?.message || '') ? 'This proposal has an invoice, so it stays. Cancel the invoice first.' : 'Could not delete it. Try again.')
+
+/** Turns a proposal into an invoice, or opens the ones it has (one for each payment part). Business accounts only. */
+function InvoiceButton({ id, invoices, client, before, cls = 'btn ghost' }: { id: number; invoices: Invoice[]; client: string; before?: () => Promise<boolean>; cls?: string }) {
+  const { set } = useStore()
+  return (
+    <button className={cls} aria-label={(invoices.length ? 'Open the invoice for ' : 'Convert to invoice: ') + (client || 'Untitled proposal')} onClick={async (e) => {
+      e.stopPropagation()
+      if (before && !(await before())) return
+      set({ tab: 'proposals', bizSub: 'invoices', bizAt: invoices.length > 1 ? '' : invoices.length ? String(invoices[0].id) : 'from-' + id, propId: null }, true); window.scrollTo(0, 0)
+    }}>{invoices.length > 1 ? invoices.length + ' invoices' : invoices.length ? 'Invoice ' + invoices[0].number : 'Convert to invoice'}</button>
+  )
+}
+
 export default function Proposals() {
-  const { ui, set } = useStore()
+  const { ui, set, me } = useStore()
+  const biz = canSeeBusiness(me)
+  const [invoices, setInvoices] = useState<Invoice[]>([])
+  useEffect(() => { if (biz) import('./moneyData').then((m) => m.loadMoney()).then((b) => setInvoices(b.invoices)).catch(() => { /* the button then starts a new one, and saving it checks again */ }) }, [biz])
+  const invoicesOf = (id: number) => invoices.filter((i) => i.proposal_id === id && i.status === 'Open')
   const [list, setList] = useState<Proposal[] | null>(null)
   const [err, setErr] = useState('')
 
@@ -48,7 +68,15 @@ export default function Proposals() {
       <Editor
         key={p.id}
         p={p}
+        biz={biz}
+        invoices={invoicesOf(p.id)}
         onBack={() => open(null)}
+        onCopy={async (d) => {
+          const c = await createProposal({ ...structuredClone(d), client: d.client + ' (my version)' })
+          setList([c, ...(await listProposals()).filter((x) => x.id !== c.id)])
+          open(c.id)
+          toast('Your version is saved as a copy.')
+        }}
         onSaved={(np) => setList((l) => (l || []).map((x) => (x.id === np.id ? np : x)))}
         onDeleted={() => { setList((l) => (l || []).filter((x) => x.id !== p.id)); open(null) }}
       />
@@ -67,12 +95,12 @@ export default function Proposals() {
   }
 
   async function remove(p: Proposal) {
-    if (!confirm('Delete the proposal for ' + (p.client || 'Untitled proposal') + '?\n\nThis cannot be undone.')) return
+    if (!confirm('Delete the proposal for ' + (p.client || 'Untitled proposal') + '?\n\nIt can be put back from Team > Activity.')) return
     try {
       await deleteProposal(p.id)
       setList((l) => (l || []).filter((x) => x.id !== p.id))
       toast('Proposal deleted.')
-    } catch { toast('Could not delete it. Check your connection and try again.') }
+    } catch (e) { toast(noDelete(e)) }
   }
 
   return (
@@ -95,6 +123,7 @@ export default function Proposals() {
               <div className="sub">{p.data.periodFrom ? periodDate(p.data.periodFrom) + ' – ' + periodDate(p.data.periodTo) : 'No period set'}</div>
               <div className="sub">Edited {ago(p.updated_at)}</div>
               <div className="pp-card-acts">
+                {biz && <InvoiceButton id={p.id} client={p.client} invoices={invoicesOf(p.id)} cls="btn ghost pp-dup" />}
                 <button className="btn ghost pp-dup" onClick={(e) => { e.stopPropagation(); add(p) }}>Duplicate</button>
                 <button className="btn ghost pp-dup pp-card-del" aria-label={'Delete the proposal for ' + (p.client || 'Untitled proposal')} onClick={(e) => { e.stopPropagation(); remove(p) }}>Delete</button>
               </div>
@@ -108,25 +137,33 @@ export default function Proposals() {
 
 // ---------------------------------------------------------------- editor
 
-function Editor({ p, onBack, onSaved, onDeleted }: { p: Proposal; onBack: () => void; onSaved: (p: Proposal) => void; onDeleted: () => void }) {
+function Editor({ p, biz, invoices, onBack, onSaved, onDeleted, onCopy }: { p: Proposal; biz: boolean; invoices: Invoice[]; onCopy: (d: ProposalData) => Promise<void>; onBack: () => void; onSaved: (p: Proposal) => void; onDeleted: () => void }) {
   const [d, setD] = useState<ProposalData>(p.data)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [delArm, setDelArm] = useState(false)
   const [printing, setPrinting] = useState(false)
+  const [clash, setClash] = useState(false) // someone else saved a newer version
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   const up = (patch: Partial<ProposalData>) => { setD((x) => ({ ...x, ...patch })); setDirty(true) }
 
-  async function save() {
-    if (saving) return
+  const seen = useRef(p.updated_at)
+  async function save(force = false): Promise<boolean> {
+    if (saving) return false
     setSaving(true)
     try {
-      const at = await saveProposal(p.id, d)
+      const at = await saveProposal(p.id, d, seen.current, force)
+      seen.current = at
       onSaved({ ...p, client: d.client, data: d, updated_at: at })
       setDirty(false)
       toast('Proposal saved.')
-    } catch (e) { toast('Could not save: ' + ((e as Error)?.message || 'check your connection.')) } finally { setSaving(false) }
+      return true
+    } catch (e) {
+      if (e instanceof NewerProposal) setClash(true)
+      else toast('Could not save: ' + ((e as Error)?.message || 'check your connection.'))
+      return false
+    } finally { setSaving(false) }
   }
 
   // Ctrl/Cmd+S saves; leaving with unsaved changes asks first.
@@ -151,7 +188,7 @@ function Editor({ p, onBack, onSaved, onDeleted }: { p: Proposal; onBack: () => 
 
   async function remove() {
     if (!delArm) { setDelArm(true); setTimeout(() => setDelArm(false), 4000); return }
-    try { await deleteProposal(p.id); toast('Proposal deleted.'); onDeleted() } catch { toast('Could not delete it. Try again.') }
+    try { await deleteProposal(p.id); toast('Proposal deleted.'); onDeleted() } catch (e) { toast(noDelete(e)) }
   }
 
   function pdf() {
@@ -189,11 +226,20 @@ function Editor({ p, onBack, onSaved, onDeleted }: { p: Proposal; onBack: () => 
         <span className={'pp-state' + (dirty ? ' on' : '')}>{dirty ? 'Unsaved changes' : 'All changes saved'}</span>
         <div className="pp-bar-r">
           <button className={'btn ghost pp-del' + (delArm ? ' armed' : '')} onClick={remove}>{delArm ? 'Tap again to delete' : 'Delete'}</button>
+          {biz && <InvoiceButton id={p.id} client={d.client} invoices={invoices} before={async () => !dirty || save()} />}
           <button className="btn ghost" onClick={pdf} disabled={printing}>Download PDF</button>
           <SaveToDrive client={d.client} name={'Shaff Edits Proposal' + (d.client ? ' - ' + d.client : '')} make={() => proposalPdf(d)} />
-          <button className="btn" onClick={save} disabled={saving || !dirty}>{saving ? 'Saving…' : 'Save'}</button>
+          <button className="btn" onClick={() => save()} disabled={saving || !dirty}>{saving ? 'Saving…' : 'Save'}</button>
         </div>
       </div>
+      {invoices.length > 0 && <p className="note">Invoice {invoices.map((i) => i.number).join(', ')} was made from this proposal. Changes here do not change the invoice.</p>}
+      {clash && (
+        <div className="callout" role="alert">
+          <div><b>Someone else saved this proposal while you had it open.</b><div className="sub">Nothing is lost yet. Keep both to compare them, or save yours over theirs.</div></div>
+          <button className="btn" onClick={async () => { try { await onCopy(d); setDirty(false); setClash(false) } catch { toast('Could not save the copy. Try again.') } }}>Keep both</button>
+          <button className="btn ghost" onClick={() => { setClash(false); save(true) }}>Save mine over theirs</button>
+        </div>
+      )}
       <div className="pp-wrap">
         <Side d={d} up={up} jump={jump} />
         <Preview d={d} pageRefs={pageRefs} />
@@ -558,8 +604,6 @@ function Side({ d, up, jump }: { d: ProposalData; up: Up; jump: (k: string) => v
 
 // ---------------------------------------------------------------- preview + pages
 
-const PAGE_W = 794 // A4 at 96 dpi
-const PAGE_H = 1123
 
 interface Entry { key: string; label: string; node: (n: number) => ReactNode; /** Pages in one group share a section number. */ grp?: string; n?: number }
 
@@ -630,32 +674,7 @@ function Preview({ d, pageRefs }: { d: ProposalData; pageRefs: React.MutableRefO
   )
 }
 
-/** The proposal as a real PDF file (for Save to Drive): each page drawn to an image, like the calendar PDF. */
-async function proposalPdf(d: ProposalData): Promise<Blob> {
-  const [{ default: html2canvas }, { pagesToPdf, PDF_PX }] = await Promise.all([import('html2canvas-pro'), import('../calendarPdf')])
-  const host = document.createElement('div')
-  host.className = 'pp-print pp-raster'
-  document.body.appendChild(host)
-  const root = createRoot(host)
-  try {
-    root.render(<Doc d={d} />)
-    await new Promise((r) => setTimeout(r, 400)) // let titles fit and pictures load
-    await document.fonts?.ready
-    const pages: string[] = []
-    for (const el of Array.from(host.querySelectorAll<HTMLElement>('.pg-wrap'))) {
-      const shot = await html2canvas(el, { scale: PDF_PX.w / PAGE_W, width: PAGE_W, height: PAGE_H, backgroundColor: '#ffffff', useCORS: true, logging: false,
-        onclone: (doc) => { const h = doc.querySelector<HTMLElement>('.pp-raster'); if (h) { h.style.visibility = 'visible'; h.style.left = '0px' } } })
-      const c = document.createElement('canvas')
-      c.width = PDF_PX.w; c.height = PDF_PX.h
-      const g = c.getContext('2d')!
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
-      g.drawImage(shot, 0, 0, c.width, c.height)
-      pages.push(c.toDataURL('image/jpeg', 0.9))
-    }
-    if (!pages.length) throw new Error('Every page is hidden. Switch one on first.')
-    return pagesToPdf(pages)
-  } finally { root.unmount(); host.remove() }
-}
+const proposalPdf = (d: ProposalData) => nodeToPdf(<Doc d={d} />)
 
 function Doc({ d }: { d: ProposalData }) {
   return <>{entries(d).map((e) => <div key={e.key} className="pg-wrap">{e.node(e.n!)}</div>)}</>

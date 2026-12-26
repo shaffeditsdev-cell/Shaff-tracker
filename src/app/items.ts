@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import * as api from '../supa'
 import type { ContentEntry, Task } from '../types'
 import { clientKey, listClientNames } from './clientData'
-import { COPY_DONE, COPY_TO_TASK, copyFor, IDEA_DONE, iso, isDone, isoToOff } from './lib'
+import { COPY_DONE, COPY_TO_TASK, copyFor, DROPPED, IDEA_DONE, iso, isDone, deliveryOf, hasDelivery, isoToOff, postingOf, taskState } from './lib'
 import { NO_CLIENT } from './nav'
 import { useClients, useStore } from './store'
 
@@ -24,10 +24,13 @@ export interface Item {
   status: string
   /** The matching task status (ideas and copy have their own names), so one status filter fits all. */
   std: string
-  /** Label shown (a finished item is Completed, one in progress is Work in progress, unless set by hand). */
+  /** The Status a task shows (lib.taskState); for an idea or copy its label, else what its own status amounts to. */
   label: string
   /** Days from today, or null when there is no date. */
   due: number | null
+  /** Delivery and Posting status ('' = does not apply, or not known). */
+  delivery: string
+  posting: string
   done: boolean
   dropped: boolean
   open: boolean
@@ -40,11 +43,11 @@ export interface Item {
   comment: string
 }
 
-const DROP = "Let's drop this"
+const DROP = DROPPED
 export const DELIVERED = 'Deliverables'
 const IDEA_STD: Record<string, string> = { Brainstorm: 'To do', 'Under review': 'In review', Revisions: 'In progress', Finalized: 'Shared with client' }
 
-/** The label an item shows. Completed and Work in progress come from the status, so they are always right. */
+/** The label an idea or copy shows. Completed and Work in progress come from the status, so they are always right. */
 export function labelFor(stored: string, done: boolean, std: string): string {
   if (stored === DROP) return DROP
   if (done) return stored === 'To be uploaded' || stored === DELIVERED ? stored : 'Completed'
@@ -53,9 +56,9 @@ export function labelFor(stored: string, done: boolean, std: string): string {
   return stored || (std === 'In progress' ? 'Work in progress' : '')
 }
 
-const ORDER = ['Needs attention', 'To be uploaded', 'Work in progress', 'Carried forward', 'Next in line', '', DELIVERED, 'Completed', DROP]
+const ORDER = ['Needs attention', 'In review', 'Approved', 'To be uploaded', 'Work in progress', 'Carried forward', 'Next in line', 'To do', DELIVERED, 'Completed', DROP]
 const rank = (x: Item) => (x.late ? -1 : ORDER.indexOf(x.label))
-/** Overdue first, then by label, then by due date. */
+/** Overdue first, then by status, then by due date. */
 export const byPriority = (a: Item, b: Item) => rank(a) - rank(b) || (a.due ?? 9999) - (b.due ?? 9999) || b.from - a.from
 
 /** 2d 4h, 3h 20m, 12m. */
@@ -124,7 +127,8 @@ export function fromTask(t: Task, roleOf: (n: string) => string, hist: Hist): It
   const done = isDone(t)
   return finishItem({
     key: 't' + t.id, kind: 'task', id: t.id, title: t.title || 'Untitled task', client: t.client, service: t.service, type: t.service,
-    people: t.owners, roles: t.roles.length ? t.roles : rolesOf(t.owners, roleOf, ''), status: t.status, std: t.status, label: labelFor(t.label, done, t.status),
+    people: t.owners, roles: t.roles.length ? t.roles : rolesOf(t.owners, roleOf, ''), status: t.status, std: t.status, label: taskState(t),
+    delivery: hasDelivery(t.service) && api.tasksHaveDelivery ? deliveryOf(t) : '', posting: hasDelivery(t.service) && api.tasksHaveDelivery ? postingOf(t) : '',
     due: t.due, done, ...times(t.createdAt, done, t.done, hist.get('t' + t.id) || [], (s) => s === 'Shared with client'), comment: lastComment(t),
   })
 }
@@ -139,7 +143,8 @@ function fromEntry(c: ContentEntry, task: Task | undefined, roleOf: (n: string) 
   return finishItem({
     key: 'c' + c.id, kind: c.kind, id: c.id, title: c.title || 'Untitled entry', client: c.client, service: 'Content', type: idea ? 'Ideation' : 'Copywriting',
     people, roles: rolesOf(people, roleOf, task?.roles[0] || 'Content'), // teammates cannot see other people's roles
-    status: c.status, std, label: labelFor(c.label, done, std),
+    status: c.status, std, label: labelFor(c.label, done, std) || std,
+    delivery: '', posting: '',
     // A copy is due when its writing task is due; otherwise the publish date counts.
     due: task ? task.due : c.date ? isoToOff(c.date) : null, done,
     ...times(c.createdAt, done, null, hist.get('c' + c.id) || [], (s) => s === end || (idea && s === 'Moved to copywriting')), comment: task ? lastComment(task) : '',

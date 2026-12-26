@@ -6,15 +6,16 @@ import type { CommentRow, DirectoryEntry, Invite, Profile, TaskRow } from './typ
 
 export const cfg = config
 
-// Stay signed in on this device for 30 days from the moment you sign in (closing the app
-// or the browser does not sign you out). After 30 days you are asked to sign in again.
-const KEEP_DAYS = 30
+// Stay signed in on this device for 30 days from the moment you sign in, or 7 days for accounts with
+// full access (closing the app or the browser does not sign you out). Then you are asked to sign in again.
+const KEEP_KEY = 'shaff-keep-days'
+const keepDays = () => Math.min(30, Number(localStorage.getItem(KEEP_KEY)) || 30)
 const SINCE = 'shaff-signed-in-at'
 const isSession = (key: string) => /-auth-token$/.test(key) // the sign-in itself, not its helper keys
 const keepSignedIn = {
   getItem(key: string) {
     const at = Number(localStorage.getItem(SINCE) || 0)
-    if (isSession(key) && at && Date.now() - at > KEEP_DAYS * 864e5) {
+    if (isSession(key) && at && Date.now() - at > keepDays() * 864e5) {
       localStorage.removeItem(key)
       localStorage.removeItem(SINCE)
       return null
@@ -65,6 +66,14 @@ export function isFull(p: Profile | null): boolean {
   return !!p && (p.is_owner || FULL.includes(p.role_title))
 }
 
+/** Remember how long this device may stay signed in. */
+export function setKeepDays(p: Profile) {
+  try { localStorage.setItem(KEEP_KEY, isFull(p) ? '7' : '30') } catch { /* storage blocked */ }
+}
+
+/** Roles that come with full access: only the Founder's owner accounts can give, change or remove them. */
+export const isFullRole = (role: string) => FULL.includes(role)
+
 /** Client calendars belong to this one account. The database enforces it (11_client_calendar.sql). */
 export const CALENDAR_OWNER = 'hi@shaffedits.com'
 
@@ -74,7 +83,7 @@ export function isCalendarOwner(p: Profile | null): boolean {
   return !!p && p.is_owner && p.status === 'approved' && p.email.trim().toLowerCase() === CALENDAR_OWNER
 }
 
-/** Business page: Shafeeq (hi@) and Adhi only. */
+/** Business page and HR letters: Shafeeq (hi@) and Adhi only. */
 export const BUSINESS_EMAILS = ['hi@shaffedits.com', 'adhi@shaffedits.com']
 export function canSeeBusiness(p: Profile | null): boolean {
   return !!p && p.status === 'approved' && BUSINESS_EMAILS.includes(p.email.trim().toLowerCase())
@@ -134,16 +143,19 @@ export async function teamDirectory(): Promise<DirectoryEntry[]> {
 export let tasksHaveTime = true
 /** False until supabase/25_workflow.sql adds a stage and a copy link to tasks (and the new services). */
 export let tasksHaveStage = true
+/** False until supabase/31_one_status.sql adds Delivery status and Posting status. */
+export let tasksHaveDelivery = true
 /** False until supabase/26_task_board.sql adds a colour label to tasks. */
 export let tasksHaveLabel = true
 /** False until supabase/28a_shared_tasks.sql lets a task have several people and roles. */
 export let tasksHaveTeam = true
 export async function listTasks(): Promise<TaskRow[]> {
   for (;;) {
-    const extra: string = (tasksHaveTime ? ', due_time, reminder_minutes' : '') + (tasksHaveStage ? ', stage, content_id' : '') + (tasksHaveLabel ? ', label' : '') + (tasksHaveTeam ? ', co_owner_ids, co_roles' : '')
+    const extra: string = (tasksHaveTime ? ', due_time, reminder_minutes' : '') + (tasksHaveStage ? ', stage, content_id' : '') + (tasksHaveLabel ? ', label' : '') + (tasksHaveTeam ? ', co_owner_ids, co_roles' : '') + (tasksHaveDelivery ? ', delivery, posting' : '')
     const r = await sb.from('tasks').select(TASK_FIELDS + extra).order('created_at', { ascending: false })
     if (!r.error) return (r.data as unknown as TaskRow[]) || []
     // Judge by what this request asked for: another load running at the same time may already have switched the flag off.
+    if (extra.includes('delivery') && /delivery|posting/.test(r.error.message)) { tasksHaveDelivery = false; continue }
     if (extra.includes('co_roles') && /co_owner_ids|co_roles/.test(r.error.message)) { tasksHaveTeam = false; continue }
     if (extra.includes('label') && /label/i.test(r.error.message)) { tasksHaveLabel = false; continue } // first: the time check below matches any missing column
     if (extra.includes('stage') && /stage|content_id/i.test(r.error.message)) { tasksHaveStage = false; continue }
@@ -168,6 +180,21 @@ export async function updateTask(id: number, patch: Partial<TaskRow>) {
 export async function deleteTask(id: number) {
   must(await sb.from('tasks').delete().eq('id', id))
 }
+
+/** Due dates moved and tasks dropped (30_loophole_fixes.sql), oldest first; [] until it has been run. */
+export interface TaskChange { id: number; field: 'due' | 'label'; was: string; now_is: string; changed_by: string | null; changed_at: string }
+export async function taskChanges(taskId: number): Promise<TaskChange[]> {
+  const r = await sb.from('task_changes').select('id, field, was, now_is, changed_by, changed_at').eq('task_id', taskId).order('id')
+  return r.error ? [] : ((r.data as TaskChange[]) || [])
+}
+
+/** Things that were deleted (30_loophole_fixes.sql); null until it has been run. */
+export interface DeletedItem { id: number; source: string; title: string; deleted_by: string | null; deleted_at: string }
+export async function listDeleted(): Promise<DeletedItem[] | null> {
+  const r = await sb.from('deleted_items').select('id, source, title, deleted_by, deleted_at').is('restored_at', null).order('deleted_at', { ascending: false }).limit(200)
+  return r.error ? null : ((r.data as DeletedItem[]) || [])
+}
+export async function restoreDeleted(id: number) { must(await sb.rpc('restore_deleted', { p_id: id })) }
 
 /** Reference links and images on a task (supabase/27_task_refs.sql). Images are small data URLs. */
 export interface TaskRef { id: number; kind: 'link' | 'image'; url: string; name: string; added_by: string | null }
@@ -265,7 +292,9 @@ export type WorkStatus = (typeof WORK_STATUSES)[number]
 /** Statuses that count as time away (not work). */
 export const AWAY: WorkStatus[] = ['Break', 'Lunch', 'Personal time']
 
-export interface AttendanceRow { id: number; user_id: string; day: string; punch_in: string; punch_out: string | null; auto_out?: boolean }
+export interface AttendanceRow { id: number; user_id: string; day: string; punch_in: string; punch_out: string | null; auto_out?: boolean
+  /** What they punched in with, and when the tracker last saw them on a punch it closed itself (30_loophole_fixes.sql). */
+  device?: string; last_seen?: string | null; fixed_by?: string | null }
 
 /** Close any punch left open after 6:30 pm. Ignored if the database is not set up. */
 export async function autoPunchOut() { try { await sb.rpc('auto_punch_out') } catch { /* ignore */ } }
@@ -284,15 +313,22 @@ export async function setWorkStatus(status: WorkStatus) {
 /** Attendance and statuses between two days (yyyy-mm-dd, inclusive). Owners get everyone's. */
 export async function listAttendance(from: string, to: string, userId?: string) {
   await autoPunchOut()
-  let q = sb.from('attendance').select('id, user_id, day, punch_in, punch_out, auto_out').gte('day', from).lte('day', to).order('punch_in')
-  if (userId) q = q.eq('user_id', userId)
-  const rows = (must(await q) as AttendanceRow[]) || []
+  const read = (extra: string) => {
+    const q = sb.from('attendance').select('id, user_id, day, punch_in, punch_out, auto_out' + extra).gte('day', from).lte('day', to).order('punch_in')
+    return userId ? q.eq('user_id', userId) : q
+  }
+  let r = await read(', device, last_seen, fixed_by')
+  if (r.error) r = await read('') // before 30_loophole_fixes.sql
+  const rows = (must(r) as unknown as AttendanceRow[]) || []
   const ids = rows.map((r) => r.id)
   const st = ids.length
     ? ((must(await sb.from('attendance_status').select('id, attendance_id, user_id, status, started_at, ended_at').in('attendance_id', ids).order('started_at')) as StatusRow[]) || [])
     : []
   return { rows, statuses: st }
 }
+
+/** Founder: the real time someone stopped, when the app had to punch them out. */
+export async function fixPunchOut(id: number, at: Date) { must(await sb.rpc('fix_punch_out', { p_id: id, p_out: at.toISOString() })) }
 
 /** Your open punch (if any) and its current status. */
 export async function myOpenPunch(userId: string) {
@@ -390,7 +426,16 @@ export async function cancelLeave(id: number) { must(await sb.rpc('cancel_leave'
 export async function decideLeave(id: number, approve: boolean, note: string) {
   must(await sb.rpc('decide_leave', { p_id: id, p_approve: approve, p_note: note }))
 }
-
+/** Approved leave days allowed in a year, or null when the Founder has not set a number. */
+export async function leaveDaysAllowed(): Promise<number | null> {
+  const r = await sb.from('app_settings').select('value').eq('key', 'leave_days').maybeSingle()
+  const n = Number((r.data as { value: unknown } | null)?.value)
+  return r.error || !r.data || !Number.isFinite(n) ? null : n
+}
+export async function setLeaveDaysAllowed(days: number | null) {
+  const r = days === null ? await sb.from('app_settings').delete().eq('key', 'leave_days') : await sb.from('app_settings').upsert({ key: 'leave_days', value: days, updated_at: new Date().toISOString() })
+  if (r.error) throw r.error
+}
 
 // Google Calendar (supabase/09_calendar.sql + the "gcal" server function).
 /** Call the gcal server function; throws with a readable message. */
