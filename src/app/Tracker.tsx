@@ -10,6 +10,7 @@ import '../styles/shell.css'
 import '../styles/light.css'
 import '../styles/board.css'
 import Activity from './Activity'
+import Archive from './Archive'
 import { MyAttendance, TeamCalendars, TeamToday } from './Attendance'
 import { ApplyLeave, LeaveRequests } from './Leave'
 import Meetings from './Meetings'
@@ -54,7 +55,7 @@ const SECTIONS: Array<{ tab: Tab; label: string; icon: ReactNode }> = [
 ]
 /** Tasks, Content and Meetings are one section with three tabs. */
 const isWork = (t: Tab) => t === 'tasks' || t === 'content'
-const WORK_SUBS = [['list', 'Tasks'], ['load', 'Team load'], ['perf', 'Performance'], ['meetings', 'Meetings']] as const
+const WORK_SUBS = [['list', 'Tasks'], ['archive', 'Archive'], ['load', 'Team load'], ['perf', 'Performance'], ['meetings', 'Meetings']] as const
 const TEAM_SUBS: Array<[TeamSub, string]> = [['people', 'People'], ['approvals', 'Approvals'], ['activity', 'Activity']]
 const ATT_OWNER: Array<[AttSub, string]> = [['today', 'Today'], ['calendars', 'Calendars'], ['requests', 'Leave requests']]
 const ATT_TEAM: Array<[AttSub, string]> = [['me', 'My attendance'], ['leave', 'Leave']]
@@ -243,7 +244,7 @@ function App() {
   const pending = members.filter((m) => m.status === 'pending').length
   let page: ReactNode
   if (ui.tab === 'overview') page = <Overview />
-  else if (ui.tab === 'tasks') page = ui.taskSub === 'meetings' ? <Meetings /> : ui.taskSub === 'load' && full ? <WorkLoad /> : ui.taskSub === 'perf' && full ? <Performance /> : <Tasks />
+  else if (ui.tab === 'tasks') page = ui.taskSub === 'archive' && ui.taskEdit === null ? <Archive /> : ui.taskSub === 'meetings' ? <Meetings /> : ui.taskSub === 'load' && full ? <WorkLoad /> : ui.taskSub === 'perf' && full ? <Performance /> : <Tasks />
   else if (ui.tab === 'content') page = <Content />
   else if (ui.tab === 'clients') page = seesCal ? <ContentCalendar /> : <Overview />
   else if (ui.tab === 'attendance') page = !me.is_owner && (!look || ui.attSub === 'me' || ui.attSub === 'leave') ? (ui.attSub === 'leave' ? <ApplyLeave /> : <MyAttendance />) : ui.attSub === 'calendars' ? <TeamCalendars /> : ui.attSub === 'requests' ? <LeaveRequests /> : <TeamToday />

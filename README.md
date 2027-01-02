@@ -148,6 +148,10 @@ Teammates apply under **Attendance > Leave** (`/attendance/leave`): dates (from/
 - Stored in Supabase, so everyone sees the same tasks. Changes save about half a second after you stop typing; switching back to the tab reloads the latest.
 - Who sees and edits which task follows the Roles table above. The database enforces this.
 - Anyone who can see a task can comment on it. You can delete your own comments; the owner can delete any.
+- **One "+ New task" button**: ideas and copy no longer have buttons of their own. In a new task with the service Content, **Content stage** makes it ideation, copywriting or other content work, and **Ideation by** / **Copywriting by** says who does it.
+- **Convert to copywriting** (next to Save & close on an ideation) works once its status is **Approved**. It completes the ideation, which goes to the Archive, and opens the copywriting task with the same person, client, date, links and ideas. Everyone on the team can set Approved. Run `supabase/47_content_flow.sql` once.
+- **Copywriting and the client calendar are one text**: the post on the calendar shows the copy itself. Name, type, posting date and text can be changed in the task or on the calendar. The client link and the PDF show the text only once the copy is Approved (or Sent to client), without anything under "--- Finalized ideas ---".
+- **Archive** (Tasks > Archive): completed tasks, ideas and copy leave the boards and are kept here for good, with their notes, comments and files. Search them, filter by client, person, type of work or date, and open one to reopen it. People see the same tasks here as on the boards. Run `supabase/46_keep_completed.sql` once: it switches off the older automatic deletion after one month.
 
 ## Known limits (next steps)
 

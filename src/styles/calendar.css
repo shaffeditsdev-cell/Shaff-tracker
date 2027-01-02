@@ -104,3 +104,9 @@ button.clc-item:hover { background: #121212; }
 .clc-warn { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 12px; padding: 12px 14px; border: 1px solid var(--bad); border-radius: 12px; color: #fff; }
 .clc-warn span { flex: 1 1 260px; }
 .clc-new .fields { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
+
+/* The copywriting of a post: in full for the client, shortened in the owner's month view */
+.clc-copy { font-size: 12.5px; line-height: 1.45; color: #e6e6e6; white-space: pre-line; }
+.clc-admin .clc-copy { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.clc-dialog textarea.clc-copybox { min-height: 220px; }
+.clc-bar select { background: #111318; color: #fff; border: 1.5px solid #2b2f37; border-radius: 12px; padding: 9px 12px; font: inherit; font-size: 14px; }

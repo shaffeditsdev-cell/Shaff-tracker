@@ -1,12 +1,13 @@
 // The tracker's data and actions: who is signed in, tasks, content, members, and screen state.
-import { codedList, CODED, formatOf, isAutoTitle, nextCode, withNumber } from './contentCode'
+import { codedList, CODED, codeFormat, formatOf, isAutoTitle, nextCode, withNumber } from './contentCode'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import * as api from '../supa'
 import { monthFor, monthName, placeContent, shareTask as shareToCalendar } from '../calendar'
 import { clientKey } from './clientData'
+import { listAttachments } from '../drive'
 import type { AttendanceRow, StatusRow, WorkStatus } from '../supa'
 import type { Comment, CommentRow, ContentEntry, ContentKind, DirectoryEntry, Invite, Profile, Task, TaskRow } from '../types'
-import { isCleared, COMPLETED, copyFor, COPY_TO_TASK, CSTAT, iso, isDone, isoToOff, normStatus, SERV, STAT, stageOf, statusOfStage, TASK_TO_COPY, toast, tsToOff, useNewServices } from './lib'
+import { isCleared, COMPLETED, copyFor, COPY_TO_TASK, CSTAT, FORMATS, iso, isDone, isoToOff, ISTAT, normStatus, SERV, STAT, stageOf, statusOfStage, TASK_TO_COPY, TEMPLATE, toast, tsToOff, useNewServices } from './lib'
 import { canSeeProposals } from './proposalData'
 import { Outbox } from './outbox'
 import { NO_CLIENT, parsePath, pathFor, type AttSub, type DocSub, type OvTab, type BizSub, type Tab, type TaskSub, type TeamSub } from './nav'
@@ -122,7 +123,7 @@ function useStoreValue(me: Profile) {
   }, [full, me.is_owner, seesCal, look])
   // Tasks as loaded; `owners` (the people's names) is filled in from owner_ids when read.
   const [rawTasks, setTasks] = useState<Task[]>([])
-  /** Deleted a month after completion: only for counting, never to open or change. */
+  /** Deleted automatically before 46_keep_completed.sql: only for counting, never to open or change. */
   const [rawPast, setPast] = useState<Task[]>([])
   const [tasksErr, setTasksErr] = useState('')
   const [content, setContent] = useState<ContentEntry[]>([])
@@ -257,7 +258,7 @@ function useStoreValue(me: Profile) {
     }, wait)
   }, [])
 
-  // Tasks deleted a month after completion: take their events out of Google Calendar too (once per visit).
+  // Deleted tasks: take their events out of Google Calendar too (once per visit).
   const swept = useRef(false)
   useEffect(() => {
     if (swept.current || !cal.ready || !assigner) return
@@ -416,7 +417,7 @@ function useStoreValue(me: Profile) {
     return { delivery: n.delivered ? 'Delivered to client' : 'Not delivered' }
   }
 
-  /** The countdown starts when a task becomes completed and stops when it is opened again (as in the database). */
+  /** When it was completed: set once, and emptied when it is opened again (as in the database). */
   const stamp = (t: Task, n: Task) => { n.completedAt = !isCleared(n) ? '' : isCleared(t) ? t.completedAt : new Date().toISOString(); return n }
 
   /** Change one field of the open task (and save it). */
@@ -608,6 +609,55 @@ function useStoreValue(me: Profile) {
     return nt.id
   }, [ui.fClient, ui.fPerson, ui.fRole, assigner, me, PEOPLE, fromRow, set, codeFor])
 
+  /** In a new draft: make it a task (of some service), an idea or a copy instead, with what was filled in so far. The new one is saved before the old one goes.
+   *  Throws the reason when it did not work; then the draft is as it was. */
+  const switchNew = useCallback(async (to: 'task' | ContentKind, service = 'Content') => {
+    const { fresh, taskEdit, editId } = uiRef.current
+    await new Promise((r) => setTimeout(r, 0)) // let the last edit land
+    const t = fresh === 't' + taskEdit ? tasksRef.current.find((x) => x.id === taskEdit) : undefined
+    const c = fresh === 'c' + editId ? contentRef.current.find((x) => x.id === editId) : undefined
+    if (!t && !c) return
+    // Files, pictures and comments belong to the draft and cannot move with it.
+    const files = await listAttachments(t ? 'task' : 'content', (t || c)!.id)
+    const refs = (t && (await api.listTaskRefs(t.id))) || []
+    if (files?.length || t?.comments.length || refs.some((r) => r.kind === 'image')) throw new Error('Remove the files, pictures and comments added here first, then change the type.')
+    const template = (x: ContentEntry) => (x.kind === 'copy' ? TEMPLATE[x.format] || '' : '')
+    const title = (t || c)!.title, client = (t || c)!.client
+    const body = t ? t.notes : c!.body.trim() === template(c!).trim() ? '' : c!.body
+    if (to === 'task') {
+      const mine = c!.author === me.full_name || (ui.viewer === 'Owner' && c!.author === ownerName)
+      const id = assigner && !mine ? namesRef.current.idByName[c!.author] : undefined
+      const role = assigner ? (id ? PEOPLE[c!.author] : '') : me.role_title
+      // The code follows the service, as when it is changed on a task.
+      const name = service === 'Content' || !isAutoTitle(title) ? title : CODED[service] ? await codeFor(client, CODED[service]) : ''
+      const row = await api.createTask({
+        title: name, client, service, owner_id: id || (assigner ? null : me.id), assignee_role: api.ROLES.includes(role) ? role : null,
+        status: 'To do', cadence: 'Weekly', due: c!.date || iso(3), notes: [body, ...c!.links].filter((x) => x.trim()).join('\n'),
+        ...(api.tasksHaveShare && CODED[service] && !codeFormat(name) ? { format: c!.format } : {}),
+      })
+      try { await removeC(c!.id) } catch (e) { await api.deleteTask(row.id).catch(() => {}); throw e }
+      const nt = fromRow(row)
+      draftRef.current = isAutoTitle(name) && !nt.notes ? draftSnap(nt) : ''
+      setTasks((l) => [nt, ...l])
+      set({ tab: 'tasks', taskSub: 'list', taskEdit: nt.id, editId: null, fresh: 't' + nt.id, from: null, delArm: false }, true)
+      return
+    }
+    const format = (t ? formatOf(t) : c!.format) || FORMATS[0]
+    const e = await createC({
+      kind: to, title: title.trim() ? title : await codeFor(client, format), client, format, platform: c?.platform || 'Instagram',
+      author: c ? c.author : t!.owners[0] || (ui.viewer === 'Owner' ? ownerName : ui.viewer),
+      // The due date every new task starts with is not a publish date.
+      date: c ? c.date : t!.due === 3 ? '' : iso(t!.due),
+      status: to === 'copy' ? CSTAT[0] : ISTAT[0], body: to === 'copy' ? [TEMPLATE[format], body].filter((x) => x.trim()).join('\n\n') : body,
+      links: c ? c.links : refs.map((r) => r.url), ideaId: null, label: '', ...(c?.week ? { week: c.week } : {}),
+    })
+    try {
+      if (t) { tBox.current!.drop(t.id); await api.deleteTask(t.id); syncSoon('task', t.id, 0) } else await removeC(c!.id)
+    } catch (err) { await removeC(e.id).catch(() => {}); throw err }
+    if (t) setTasks((l) => l.filter((x) => x.id !== t.id))
+    set({ tab: 'content', editId: e.id, cDiv: to, cClient: uiRef.current.fClient, taskEdit: null, fresh: 'c' + e.id, from: 'tasks', delArm: false }, true)
+  }, [ui.viewer, assigner, me, PEOPLE, fromRow, set, codeFor, createC, removeC, syncSoon])
+
   /** A task given to one person from elsewhere in the app (e.g. "write the copy" when an idea moves to copywriting). */
   const assignTask = useCallback(async (t: { title: string; client: string; person: string; due: string; notes: string; contentId?: number }) => {
     const id = namesRef.current.idByName[t.person] || (t.person === me.full_name ? me.id : null)
@@ -648,7 +698,7 @@ function useStoreValue(me: Profile) {
       if (t && isBlankDraft(t)) { tBox.current!.drop(id); api.deleteTask(id).then(() => setTasks((l) => l.filter((x) => x.id !== id))).catch(() => {}) }
     } else {
       const c = contentRef.current.find((x) => x.id === id)
-      if (c && isAutoTitle(c.title) && !c.body.trim()) removeC(id).catch(() => {})
+      if (c && isAutoTitle(c.title) && !c.body.replace(TEMPLATE[c.format] || '', '').trim()) removeC(id).catch(() => {})
     }
   }, [ui.fresh, ui.taskEdit, ui.editId]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -751,7 +801,7 @@ function useStoreValue(me: Profile) {
   return {
     me, full, assigner, calOwner, look, seesCal, placeC, ownerName, ui, set, go, resetFilters,
     closeEditor, flushT, flushC, names, cal, loadCal, syncSoon,
-    tasks, allTasks, tasksErr, loadTasks, canEditT, setTField, pickWho, waitsForMe, setStatus, sharesToCalendar, shareOne, shareTask, newTask, codeNow, codeFor, isBlankDraft, assignTask, claimTask, removeTask, postComment, removeComment, hasPending,
+    tasks, allTasks, tasksErr, loadTasks, canEditT, setTField, pickWho, waitsForMe, setStatus, sharesToCalendar, shareOne, shareTask, newTask, switchNew, codeNow, codeFor, isBlankDraft, assignTask, claimTask, removeTask, postComment, removeComment, hasPending,
     content, statusLog, setCField, loadContent, createC, patchC, removeC, canEditC, cMode,
     members, membersErr, invites, refreshMembers, setDirectory,
     PEOPLE, saved,

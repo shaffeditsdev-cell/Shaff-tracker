@@ -7,10 +7,11 @@ import { CODED, codeFormat, codeMonth, formatOf, isAutoTitle } from './contentCo
 import { dur, fromTask, labelFor } from './items'
 import Board from './Board'
 import { ClientInput, SavedFlash } from './bits'
+import StagePick from './StagePick'
 import MultiPick from './MultiPick'
-import { clearsAt, isCleared, ago, burstAt, cheer, COMPLETED, CSTAT, FORMATS, isCopyTask, iso, isDone, ISTAT, joinNames, labelColor, LABELS, labelText, pipeFor, SERV, shownStatus, stageOf, STAT, statusOfStage, TEMPLATE, toast } from './lib'
+import { isCleared, ago, burstAt, cheer, COMPLETED, CSTAT, FORMATS, isCopyTask, iso, isDone, ISTAT, joinNames, labelColor, LABELS, labelText, pipeFor, SERV, shownStatus, stageOf, STAT, statusOfStage, TEMPLATE, toast } from './lib'
 import { clientKey } from './clientData'
-import { tasksHaveClear, tasksHaveDelivery, tasksHaveShare } from '../supa'
+import { tasksHaveDelivery, tasksHaveShare } from '../supa'
 import { DriveAttachments } from './Drive'
 import TaskRefs from './TaskRefs'
 import { NO_CLIENT } from './nav'
@@ -192,7 +193,7 @@ function IdeateOrWrite({ t }: { t: Task }) {
 }
 
 function TaskEditor({ t }: { t: Task }) {
-  const { me, ui, set, assigner, canEditT, setTField, pickWho, waitsForMe, claimTask, removeTask, PEOPLE, flushT, closeEditor, postComment, names, codeNow, codeFor, isBlankDraft, sharesToCalendar, shareTask } = useStore()
+  const { me, ui, set, assigner, canEditT, setTField, pickWho, waitsForMe, claimTask, removeTask, PEOPLE, flushT, closeEditor, postComment, names, codeNow, codeFor, isBlankDraft, sharesToCalendar, shareTask, canEditC } = useStore()
   const [sharing, setSharing] = useState(false)
   const [finishing, setFinishing] = useState(false)
   const settleRefs = useRef<(() => Promise<boolean>) | null>(null)
@@ -330,7 +331,7 @@ function TaskEditor({ t }: { t: Task }) {
   return (
     <>
       <div className="acts" style={{ marginBottom: 10 }}>
-        <button className="btn ghost" onClick={back}>{ui.from ? '← Back' : '← ' + (ui.fClient && ui.fClient !== NO_CLIENT ? ui.fClient : 'Tasks')}</button>
+        <button className="btn ghost" onClick={back}>{ui.from ? '← Back' : '← ' + (ui.taskSub === 'archive' ? 'Archive' : ui.fClient && ui.fClient !== NO_CLIENT ? ui.fClient : 'Tasks')}</button>
         <SavedFlash />
       </div>
       <div className="editor">
@@ -350,9 +351,10 @@ function TaskEditor({ t }: { t: Task }) {
         {doer && finishedAlready && !isDone(t) && (
           <div className="callout"><div><b>You marked this finished.</b><div className="sub">It is {t.status.toLowerCase()}{giver ? ' with ' + giver.split(' ')[0] : ''}. You can still add files below.</div></div></div>
         )}
-        {tasksHaveClear && isCleared(t) && (
-          <div className="callout"><div><b>Completed. This task will be deleted{t.completedAt ? ' on ' + clearsAt(t.completedAt).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : ' one month after it was completed'}.</b>
-            <div className="sub">Its notes, comments, reference images and file links go with it, and cannot be brought back. It still counts in the team's progress. To keep the task, change its status. Files in Google Drive are not deleted.</div></div></div>
+        {!isNew && isCleared(t) && (
+          <div className="callout"><div><b>Completed{t.completedAt || t.done !== null ? ' on ' + new Date(t.done !== null ? iso(t.done) + 'T12:00' : t.completedAt || 0).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : ''}. Kept in the Archive.</b>
+            <div className="sub">Its notes, comments and files stay here.{ed ? ' Reopen it if there is more to do.' : ''}</div></div>
+            {ed && <button className="btn" onClick={() => { setTField('status', STAT[1]); toast('Reopened. It is back in Tasks as In progress.') }}>Reopen</button>}</div>
         )}
         {!isNew && <IdeateOrWrite t={t} />}
         <label>Task<input className="ttl" value={t.title} placeholder="e.g. Instagram feed designs x12" disabled={!ed} onChange={(e) => rename(e.target.value)} />
@@ -360,6 +362,7 @@ function TaskEditor({ t }: { t: Task }) {
         <div className="fields">
           <label>Client<ClientInput value={t.client} disabled={!ed} clients={clients} onChange={(v) => { setTField('client', v); if (format && !typed) recode(v, t.service, format) }} /></label>
           <label>Service{field('service', SERV)}</label>
+          {isNew && canEditC && t.service === 'Content' && <StagePick now="task" settle={settleRefs} />}
           {CODED[t.service] && <label>Format<select value={auto ? format : ownFormat ? formatOf(t) ?? '?' : ''} disabled={!ed || !(auto || ownFormat)} title={auto ? 'Names the task with a code' : ownFormat ? 'The content type on the client calendar' : 'This task has its own name. Clear the name to use a code.'} onChange={(e) => (auto ? recode(t.client, t.service, e.target.value) : setTField('format', e.target.value))}>
             {ownFormat && formatOf(t) === null && <option value="?" disabled>Choose…</option>}
             <option value="">{auto ? 'No code' : ownFormat ? 'Not a post' : 'Own name'}</option>{FORMATS.map((x) => <option key={x}>{x}</option>)}</select></label>}

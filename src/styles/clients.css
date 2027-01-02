@@ -95,3 +95,9 @@
 .ct-week-b button[aria-pressed="true"] { background: var(--blue); border-color: var(--blue); color: #fff; }
 .ct-week-b button.off { border-color: transparent; color: var(--blue); padding: 8px; }
 .ct-week-b button:disabled { opacity: .5; cursor: default; }
+
+/* Idea editor: why Convert to copywriting is not available yet, above the buttons */
+.ct-bar { flex-wrap: wrap; }
+.ct-bar p { flex: 0 0 100%; margin: 0; padding: 0 4px; font-size: 13px; color: var(--muted); }
+.ct-bar .btn { white-space: normal; }
+.ct-bar .btn.blue:disabled { background: #e3e6ed; color: #565b68; opacity: 1; cursor: not-allowed; }

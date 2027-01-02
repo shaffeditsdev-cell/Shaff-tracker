@@ -5,9 +5,10 @@ import ClientLogo from './ClientLogo'
 import { byPriority, DELIVERED, dur, inFolder, useClientFolders, useItems, type Item } from './items'
 import { clientKey } from './clientData'
 import { ClientDrive } from './Drive'
-import { joinNames, ago, CSTAT, fmt, FORMATS, ISTAT, labelColor, labelInk, LABELS, labelText, RM, SERV_NEW, SERV_OLD, STAT, TEMPLATE, toast } from './lib'
+import { joinNames, ago, fmt, labelColor, labelInk, LABELS, labelText, RM, SERV_NEW, SERV_OLD, STAT, toast } from './lib'
 import { NO_CLIENT } from './nav'
-import { useStore } from './store'
+import { archiveFor } from './Archive'
+import { FILTERS_OFF, useStore } from './store'
 import { fmtTime } from './Tasks'
 
 /** Ideas and copy can be picked in the service filter. */
@@ -122,7 +123,7 @@ function Group({ role, list, on, toggle, children }: { role: string; list: Item[
 }
 
 export default function Board() {
-  const { me, ui, set, go, resetFilters, newTask, codeFor, assigner, PEOPLE, content, canEditC, createC, ownerName } = useStore()
+  const { me, ui, set, go, resetFilters, newTask, assigner, PEOPLE, content, canEditC } = useStore()
   const folder = ui.fClient
   const filtering = !!(ui.fService || ui.fPerson || ui.fStatus || ui.fRole || ui.fLabel || ui.cStatus || ui.q)
   // Opened from a number on Overview: show exactly the tasks that were counted there.
@@ -186,15 +187,6 @@ export default function Board() {
     try { opened = { key: await f(), y: window.scrollY } } catch { toast('Could not add it. Check your connection and try again.') } finally { setBusy(false) }
   }
   const addTask = () => run(async () => 't' + (await newTask(client)))
-  const addEntry = (kind: 'ideation' | 'copy') => run(async () => {
-    const e = await createC({
-      kind, title: await codeFor(client, FORMATS[0]), client, format: FORMATS[0], platform: 'Instagram', author: ui.viewer === 'Owner' ? ownerName : ui.viewer,
-      date: '', status: kind === 'copy' ? CSTAT[0] : ISTAT[0], body: kind === 'copy' ? TEMPLATE[FORMATS[0]] : '', links: [], ideaId: null, label: '',
-    })
-    set({ tab: 'content', editId: e.id, cDiv: kind, cClient: folder, fresh: 'c' + e.id, from: 'tasks' }, true)
-    window.scrollTo(0, 0)
-    return 'c' + e.id
-  })
   // The status box also shows an idea or copy status picked from Overview or Team.
   const val = (k: 'fService' | 'fRole' | 'fPerson' | 'fStatus') => (k === 'fStatus' && ui.cStatus) || ui[k]
   const pick = (k: 'fService' | 'fRole' | 'fPerson' | 'fStatus', name: string, first: string, opts: string[]) => (
@@ -216,7 +208,7 @@ export default function Board() {
       <div className="tb-pills" role="group" aria-label="Label">
         {LABELS.map((l) => <button key={l.name} type="button" aria-pressed={ui.fLabel === l.name} style={{ background: l.color, color: labelInk(l.name) }} onClick={() => { setShut([]); set({ fLabel: ui.fLabel === l.name ? '' : l.name }) }}>{labelText(l.name)}</button>)}
       </div>
-      {hidden > 0 && <p className="tb-none">{hidden} completed item{hidden === 1 ? ' is' : 's are'} hidden. Tap Completed above to see {hidden === 1 ? 'it' : 'them'}.</p>}
+      {hidden > 0 && <p className="tb-none">{hidden} completed item{hidden === 1 ? ' is' : 's are'} in the Archive. <button type="button" className="go" onClick={() => { archiveFor(folder); set({ ...FILTERS_OFF, taskSub: 'archive', from: null }, true); window.scrollTo(0, 0) }}>Open the Archive</button></p>}
       <div className="tb-grps">
         {roles.map((r) => {
           const mine = list.filter((x) => groupsOf(x).includes(r))
@@ -244,7 +236,6 @@ export default function Board() {
       </div>}
       <div key="add" className="tb-row tb-add">
         <button type="button" className="btn" disabled={busy} onClick={addTask}>+ New task</button>
-        {canEditC && <><button type="button" className="btn ghost" disabled={busy} onClick={() => addEntry('ideation')}>+ New idea</button><button type="button" className="btn ghost" disabled={busy} onClick={() => addEntry('copy')}>+ New copy</button></>}
         {search}
       </div>
       {board}
@@ -263,7 +254,6 @@ export default function Board() {
   return (
     <div className="tb">
       <div key="add" className="tb-row tb-add"><button type="button" className="btn" disabled={busy} onClick={addTask}>+ New task</button>
-        {canEditC && <><button type="button" className="btn ghost" disabled={busy} onClick={() => addEntry('ideation')}>+ New idea</button><button type="button" className="btn ghost" disabled={busy} onClick={() => addEntry('copy')}>+ New copy</button></>}
         {search}</div>
       <div className="tb-faces">
         {folders.map((n) => face(n, n))}

@@ -23,9 +23,11 @@ function PostBody({ it, owner, changed }: { it: CalItem; owner: boolean; changed
     <>
       <span className="clc-type">{it.content_type}</span>
       {it.title && <span className="clc-title">{it.title}</span>}
-      {it.post_date && <span className="clc-date">{dayLabel(it.post_date)}</span>}
+      {it.post_date ? <span className="clc-date">{dayLabel(it.post_date)}</span> : owner && it.content_id ? <span className="clc-reel">No posting date yet</span> : null}
       {owner && it.reel_date && <span className="clc-reel">Reel date · {dayLabel(it.reel_date)}</span>}
       {it.caption && <span className="clc-caption">{it.caption}</span>}
+      {it.copy && <span className="clc-copy">{it.copy}</span>}
+      {owner && it.content_id && it.copy_status && <span className="clc-reel">Copywriting: {it.copy_status}</span>}
       {it.notes && <span className="clc-notes">{it.notes}</span>}
       {isFilled(it) && <span className={'clc-st s' + it.status.charAt(0) + (it.status === 'Posted' ? ' done' : '')}>{it.status}</span>}
       {changed && <span className="clc-dot" title="Not saved yet" />}

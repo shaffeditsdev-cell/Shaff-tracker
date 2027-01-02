@@ -1,7 +1,7 @@
 // Team load (Overview, Founder / Developer): Ideation and Copywriting counted separately, per person and overall.
 //
 // One piece of content is one idea plus, once the idea is Finalized, its copy (linked by ideaId):
-//   Ideation:    Brainstorm, Under review, Revisions = open · Finalized = ideation completed
+//   Ideation:    Brainstorm, Under review, Revisions, Approved = open · Finalized = ideation completed
 //   Copywriting: Open, In progress = open · Completed = copywriting completed (the piece is done)
 // An idea is counted for whoever ideated it, its copy for whoever writes it, so reassigning the copy
 // moves only the copywriting count. "Write copy" tasks are not counted again under Tasks.
@@ -50,7 +50,7 @@ function Stat({ k, n, icon, tone, tab, p }: { k: string; n: number; icon: string
 function Stages({ list, counts, div }: { list: string[]; counts: Record<string, number>; div: 'ideation' | 'copy' }) {
   return (
     <div className="legend tl-stages">
-      {list.map((s, i) => <Go key={s} tab="content" p={{ cDiv: div, cStatus: s }}><i style={{ background: 'var(--s' + (div === 'copy' ? [0, 1, 3][i] : [0, 1, 2, 3][i]) + ')' }} />{s} <b className="num">{counts[s] || 0}</b></Go>)}
+      {list.map((s, i) => <Go key={s} tab="content" p={{ cDiv: div, cStatus: s }}><i style={{ background: 'var(--s' + (div === 'copy' ? [0, 1, 3][i] : [0, 1, 2, 4, 3][i]) + ')' }} />{s} <b className="num">{counts[s] || 0}</b></Go>)}
     </div>
   )
 }

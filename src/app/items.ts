@@ -44,7 +44,7 @@ export interface Item {
 
 const DROP = "Let's drop this"
 export const DELIVERED = 'Deliverables'
-const IDEA_STD: Record<string, string> = { Brainstorm: 'To do', 'Under review': 'In review', Revisions: 'In progress', Finalized: 'Shared with client' }
+const IDEA_STD: Record<string, string> = { Brainstorm: 'To do', 'Under review': 'In review', Revisions: 'In progress', Approved: 'Approved', Finalized: 'Shared with client' }
 
 /** The task status that matches an idea's or copy's status. */
 export const stdOf = (c: Pick<ContentEntry, 'kind' | 'status'>) => (c.kind === 'ideation' ? IDEA_STD[c.status] : COPY_TO_TASK[c.status]) || 'To do'

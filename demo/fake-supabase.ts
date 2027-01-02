@@ -253,6 +253,8 @@ function placeDemo(id: number, week: number | null, month: string | null, create
     if (!it) { it = { calendar_id: k.id, month_no: no(k), week_no: week, slot: Math.max(0, ...list.map((i) => i.slot)) + 1, caption: '', notes: '', reel_date: null, post_date: null, status: 'Planned' }; calItems.push(it) }
   }
   Object.assign(it, { content_id: id, title: c.title.trim(), content_type: typeOf(c) })
+  const pd = c.publish_date
+  if (pd && pd.slice(0, 7) === mon.slice(0, 7) && Math.min(4, Math.floor((+pd.slice(8, 10) - 1) / 7) + 1) === week) it.post_date = pd
   Object.assign(c, { calendar_week: week, calendar_month: mon })
   return { calendar_id: k.id, month: mon }
 }
@@ -349,7 +351,7 @@ function from(name: string) {
         if (op === 'update' && name === 'tasks') ((window as any).demoWrites ||= []).push(patch) // for checks
         if (op === 'update') rows.forEach((x) => Object.assign(x, patch, name === 'proposal_invoices' || name === 'proposals' || name === 'clients' || name === 'leads' || name === 'hr_documents' ? { updated_at: new Date().toISOString() } : {}))
         if (op === 'update' && name === 'tasks') rows.forEach(followTask)
-        if (op === 'update' && name === 'content_entries') rows.forEach((x) => { const it = calItems.find((i) => i.content_id === x.id); if (!it) return; if ('client' in patch) { offCal(x.id); x.calendar_week = x.calendar_month = null } else { it.title = x.title.trim() || it.title; it.content_type = typeOf(x) } })
+        if (op === 'update' && name === 'content_entries') rows.forEach((x) => { const it = calItems.find((i) => i.content_id === x.id); if (!it) return; if ('client' in patch) { offCal(x.id); x.calendar_week = x.calendar_month = null } else { if (patch.publish_date === null) it.post_date = null; it.title = x.title.trim() || it.title; it.content_type = typeOf(x) } })
         if (op === 'delete' && name === 'content_entries') rows.forEach((x) => offCal(x.id))
         if (op === 'delete') { const s = store(name); rows.forEach((x) => s.splice(s.indexOf(x), 1)) }
         if (op === 'delete' && name === 'tasks') rows.forEach((x) => { for (let i = taskRefs.length - 1; i >= 0; i--) if (taskRefs[i].task_id === x.id) taskRefs.splice(i, 1) })
@@ -423,7 +425,7 @@ export function createClient() {
       if (fn === 'shared_calendar') {
         const c = calendars.find((x) => x.share_token === args.p_token && x.share_enabled)
         // Like the database: no ids, no reel dates on the client link.
-        return { data: c ? { client_name: c.client_name, start_month: c.start_month, months: c.months, items: calItems.filter((i) => i.calendar_id === c.id).map(({ calendar_id: _c, reel_date: _r, id: _i, task_id: _t, ...x }) => x) } : null, error: null }
+        return { data: c ? { client_name: c.client_name, start_month: c.start_month, months: c.months, items: calItems.filter((i) => i.calendar_id === c.id).map(({ calendar_id: _c, reel_date: _r, id: _i, task_id: _t, content_id, ...x }) => { const k = contentRows.find((r) => r.id === content_id && /^(Approved|Sent to client)$/.test(r.status)); return { ...x, copy: k ? k.body.split('--- Finalized ideas ---')[0].trim() : '' } }) } : null, error: null }
       }
       if (fn === 'meeting_people') return { data: p ? people.filter((x) => x.status === 'approved').map((x) => ({ id: x.id, full_name: x.full_name, role_title: x.role_title, founder: x.is_owner })) : [], error: null }
       if (fn === 'can_make_meetings') return { data: !!p && (full(p) || p.id === 'coordinator' || p.id === 'video-editor'), error: null } // the video editor stands for someone in meeting_makers

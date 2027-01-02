@@ -7,12 +7,17 @@ export let SERV = ['Content', 'Design', 'Video', 'Website', 'Meta Ads', 'Google 
 export const useNewServices = () => { SERV = SERV_NEW }
 /** How often the work is delivered to the client. */
 export const CAD = ['Daily', 'Weekly', 'Monthly']
-// Content has two divisions. Ideation: Brainstorm -> Under review -> Revisions -> Finalized (done).
-// Finalizing an idea opens its copy (linked by ideaId). Copywriting: To write -> ... -> Sent to client (done).
-export const ISTAT = ['Brainstorm', 'Under review', 'Revisions', 'Finalized']
+// Content has two divisions. Ideation: Brainstorm -> Under review -> Revisions -> Approved -> Finalized (done).
+// Only an approved idea can be converted to copywriting: that finalizes it and opens its copy (linked by ideaId). Copywriting: To write -> ... -> Sent to client (done).
+export const ISTAT = ['Brainstorm', 'Under review', 'Revisions', 'Approved', 'Finalized']
 export const CSTAT = ['To write', 'Writing', 'In review', 'Approved', 'Sent to client']
 export const IDEA_DONE = 'Finalized'
+export const IDEA_OK = 'Approved'
 export const COPY_DONE = 'Sent to client'
+/** Final copy: what the client may see on their calendar (the same two in 47_content_flow.sql). */
+export const isFinalCopy = (s: string) => s === 'Approved' || s === COPY_DONE
+/** In a copy made from an idea, the idea's notes follow this line. They stay inside the team. */
+export const IDEAS_MARK = '--- Finalized ideas ---'
 
 /** Older statuses mapped onto the lists above (the database keeps whatever it has until edited). */
 export function normStatus(kind: 'ideation' | 'copy', s: string): string {
@@ -145,15 +150,8 @@ export function fmtD(x: string): string {
 }
 
 export const isDone = (t: Task) => t.status === STAT[4]
-/** Completed work leaves the lists. "To be uploaded" still needs doing, so it stays. */
+/** Completed work leaves the lists and is kept in Tasks > Archive. "To be uploaded" still needs doing, so it stays. */
 export const isCleared = (t: Pick<Task, 'status' | 'label'>) => t.status === STAT[4] && t.label !== 'To be uploaded'
-/** Completed tasks are deleted one month after they were completed (43_clear_completed.sql); 31 January ends on the last day of February. */
-export function clearsAt(completedAt: string): Date {
-  const d = new Date(completedAt), day = d.getDate()
-  d.setMonth(d.getMonth() + 1)
-  if (d.getDate() !== day) d.setDate(0)
-  return d
-}
 /** Finished but not yet shared with the client. Anyone on the task can mark it so; only the owner shares it. */
 export const COMPLETED = 'Completed'
 /** The status a task shows: Completed when it is finished but not shared yet, and once sharing it has put it on the client's calendar. */
