@@ -116,6 +116,8 @@
 /* Delete sits on the card, beside the button that opens it. */
 .iv-item { position: relative; } .iv-item .iv-row { padding-bottom: 54px; }
 .iv-item .pp-card-del { position: absolute; left: 14px; bottom: 12px; margin: 0; }
+.iv-item .btn.ghost.pp-card-del { color: var(--ink); border-color: #c9ccd6; background: transparent; }
+.iv-item .btn.ghost.pp-card-del:hover, .iv-item .btn.ghost.pp-card-del:focus-visible { color: var(--bad); border-color: var(--bad); }
 .iv-erase:hover, .iv-erase:focus-visible { color: var(--bad); border-color: var(--bad); }
 .pp-card-acts .iv-open { border-color: var(--blue); color: var(--blue); }
 
