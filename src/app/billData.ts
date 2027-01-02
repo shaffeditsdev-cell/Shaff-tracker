@@ -2,6 +2,7 @@
 // with its payments, so nothing is typed or counted twice. Saved in the database only (45_proposal_invoices.sql).
 import { sb } from '../supa'
 import { nextCode } from './docCode'
+import type { Who } from './links'
 import type { Company } from '../docs/engine'
 import { DEFAULT_LOOK, type PlanKey, type ProposalData, type ProposalLook } from './proposalData'
 
@@ -63,6 +64,8 @@ export interface BillData {
   hide?: Hideable[]
   /** GST percent; left out = 18. */
   gst?: number
+  /** The lead and client it is for (links.ts); left out = the same as its proposal. */
+  who?: Who
   /** What the proposal said when this was last saved, to point out later changes to it. Nothing follows the proposal by itself. */
   seen?: Offer
 }

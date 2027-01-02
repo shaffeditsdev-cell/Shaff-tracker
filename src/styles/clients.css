@@ -101,3 +101,14 @@
 .ct-bar p { flex: 0 0 100%; margin: 0; padding: 0 4px; font-size: 13px; color: var(--muted); }
 .ct-bar .btn { white-space: normal; }
 .ct-bar .btn.blue:disabled { background: #e3e6ed; color: #565b68; opacity: 1; cursor: not-allowed; }
+
+/* Proposals and invoices of one lead or client (Papers.tsx). */
+.lk-sec h3 { margin: 16px 0 6px; font-size: 15px; }
+.lk-sec .lk-p { display: grid; gap: 8px; } .lk-h { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; width: 100%; }
+.lk-q { display: grid; gap: 6px; width: 100%; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.lk-q li { display: grid; grid-template-columns: 1fr auto; gap: 0 12px; } .lk-q em { font-style: normal; color: var(--muted); } .lk-q small { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.lk-maybe { display: grid; gap: 8px; margin: 8px 0; padding: 12px; border: 1px solid #c9ccd6; border-radius: 14px; } .lk-maybe p { margin: 0; }
+.lk-maybe > div { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .lk-maybe > div > span { min-width: 0; overflow-wrap: anywhere; }
+.lk-maybe .btn.ghost { color: var(--ink); border-color: #c9ccd6; }
+.ld-editor + .lk-sec { margin-top: 14px; }
+.editor textarea.lk-addr { min-height: 76px; height: 76px; }

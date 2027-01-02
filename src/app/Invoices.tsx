@@ -13,6 +13,7 @@ import { loadAll, saveSettings } from '../docs/docData'
 import { LookFields, ownLook } from '../docs/LookFields'
 import { day, footName, invoicePages, paperOf, type Paper } from './InvoiceDoc'
 import { iso, toast } from './lib'
+import { clientNamed, leadToClient, linkBill, linkProposal, loadPeople, matches, noContact, personOf, type People, type Person } from './links'
 import { PAGE_H, PAGE_W, pagesPdf } from './pagePdf'
 import type { Proposal } from './proposalData'
 
@@ -25,9 +26,9 @@ const numberOf = (b: Bill) => (b.stage === 'final' ? b.number : b.pf_number) || 
 /** A pro forma that became a final invoice. It is the same row, with the pro forma kept in pf_data, and is listed as both. */
 const converted = (b: Bill) => b.stage === 'final' && !!b.pf_number
 
-interface P { at: string; proposals: Proposal[]; go: (inv: string) => void; onProposal: (id: number) => void }
+interface P { at: string; proposals: Proposal[]; onLinked: (p: Proposal) => void; go: (inv: string) => void; onProposal: (id: number) => void }
 
-export default function Invoices({ at, proposals, go, onProposal }: P) {
+export default function Invoices({ at, proposals, onLinked, go, onProposal }: P) {
   const [bills, setBills] = useState<Bill[] | null>(null)
   const [co, setCo] = useState<Company>(DEFAULT_COMPANY)
   const [err, setErr] = useState<unknown>(null)
@@ -63,14 +64,14 @@ export default function Invoices({ at, proposals, go, onProposal }: P) {
   const missing = <div className="iv-stack"><p className="note">This was not found.</p><div>{back}</div></div>
   if (kind === 'proforma' || kind === 'final') {
     const p = proposals.find((x) => x.id === +id)
-    return p ? <Form key={at} kind={kind} p={p} bills={bills} co={co} onCo={setCo} onCancel={() => onProposal(p.id)} onDone={(b) => { put(b); go(String(b.id)) }} /> : missing
+    return p ? <Form key={at} kind={kind} p={p} onLinked={onLinked} bills={bills} co={co} onCo={setCo} onCancel={() => onProposal(p.id)} onDone={(b) => { put(b); go(String(b.id)) }} /> : missing
   }
   const b = bills.find((x) => x.id === +id)
   if (!b) return missing
   const p = proposals.find((x) => x.id === b.proposal_id)
   if (kind === 'pf') return converted(b) ? <Converted key={at} b={b} co={co} go={go} back={back} /> : <One key={b.id} b={b} p={p} co={co} put={put} erase={erase} go={go} back={back} onProposal={onProposal} />
   if (kind === 'editpf') return converted(b) && b.status === 'open' ? <Form key={at} kind="editpf" b={b} bills={bills} co={co} onCo={setCo} onCancel={() => go('pf-' + b.id)} onDone={(x) => { put(x); go('pf-' + x.id) }} /> : missing
-  if (kind && b.status === 'open' && !(kind === 'convert' && b.stage === 'final')) return <Form key={at} kind={kind as Kind} b={b} p={p} bills={bills} co={co} onCo={setCo} onCancel={() => go(String(b.id))} onDone={(x) => { put(x); go(String(x.id)) }} />
+  if (kind && b.status === 'open' && !(kind === 'convert' && b.stage === 'final')) return <Form key={at} kind={kind as Kind} b={b} p={p} onLinked={onLinked} bills={bills} co={co} onCo={setCo} onCancel={() => go(String(b.id))} onDone={(x) => { put(x); go(String(x.id)) }} />
   return <One key={b.id} b={b} p={p} co={co} put={put} erase={erase} go={go} back={back} onProposal={onProposal} />
 }
 
@@ -163,7 +164,7 @@ const WORDS: Record<Kind, [string, string]> = {
 }
 const draft = (l: Line): Draft => { const { amount, ...x } = l; return { ...x, amt: amount ? String(amount) : '' } }
 
-function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b?: Bill; p?: Proposal; bills: Bill[]; co: Company; onCo: (c: Company) => void; onCancel: () => void; onDone: (b: Bill) => void }) {
+function Form({ kind, b, p, onLinked, bills, co, onCo, onCancel, onDone }: { kind: Kind; b?: Bill; p?: Proposal; onLinked?: (p: Proposal) => void; bills: Bill[]; co: Company; onCo: (c: Company) => void; onCancel: () => void; onDone: (b: Bill) => void }) {
   const final = kind === 'final' || kind === 'convert' || (kind === 'edit' && b?.stage === 'final')
   const editing = kind === 'edit' || kind === 'editpf'
   // What the form starts from: the bill, or the pro forma as it was kept when it became final.
@@ -181,7 +182,7 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
     // Filled in from the client's last invoice; payment details and GST from the last one of anybody.
     const same = bills.find((x) => x.client.trim().toLowerCase() === (p?.client || '').trim().toLowerCase()), last = bills[0], parts = partsOf(p!.data)
     return {
-      lines: [], from: p!.data.periodFrom || iso(0).slice(0, 8) + '01', months: 1, address: same?.data.address || '', gstin: same?.data.gstin || '', tax: (same || last)?.data.tax || 'local', sac: last?.data.sac || '',
+      lines: [], from: p!.data.periodFrom || iso(0).slice(0, 8) + '01', months: 1, address: p!.data.to?.address || same?.data.address || '', gstin: p!.data.to?.gstin || same?.data.gstin || '', tax: (same || last)?.data.tax || 'local', sac: last?.data.sac || '',
       due: iso(7), payTo: bills.find((x) => x.data.payTo.trim())?.data.payTo || '', parts, ask: parts.length && !final ? { k: 'part', i: 0 } : { k: 'full' }, look: p!.data.look,
     }
   })
@@ -209,6 +210,34 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
   data.ask = nextAsk(data, payments, payments)
   const sums = totals(data), paid = paidOf(payments)
   const paper: Paper = { final, client: client.trim() || 'Client name', number: no.trim() || 'Number given on saving', date, pfNumber: kind === 'convert' || kind === 'edit' ? (final && b!.pf_number) || '' : '', data, payments }
+
+  // Who it is for. Raising an invoice makes a lead a client; someone not linked yet is offered by name, phone or email.
+  const [people, setPeople] = useState<People | null | undefined>(editing ? null : undefined) // undefined = loading
+  useEffect(() => { if (!editing) loadPeople().then(setPeople, () => setPeople(null)) }, [editing])
+  const [link, setLink] = useState(true)
+  const who = b?.data.who || p?.data.who, linked = people ? personOf(who, people) : undefined
+  const found = people && !linked ? matches({ name: client, ...p?.data.to }, people)[0] : undefined, target = linked || found?.p
+  const willBe = editing || !people || (!linked && !client.trim()) ? '' : linked ? (linked.kind === 'Lead' ? linked.name + ' is a lead. Creating this makes them a client.' : '')
+    : found ? 'This is for ' + found.p.name + ' (' + found.p.kind.toLowerCase() + ', ' + found.why + '). Link it' + (found.p.kind === 'Lead' ? ' and make them a client.' : '.') : 'Add ' + client.trim() + ' to Clients.'
+  /** After the invoice is saved: the lead becomes a client, and the invoice and its proposal point at them. */
+  async function settle(x: Bill): Promise<Bill> {
+    if (editing || (!linked && !link)) return x
+    if (!people) { toast(numberOf(x) + ' is saved, but leads and clients could not be loaded, so it is not linked.'); return x }
+    const each = r2(data.lines.reduce((n, l) => n + (l.monthly ? l.amount : 0), 0))
+    const more = { ...noContact(), ...p?.data.to, address: d.address, gstin: d.gstin, billing: each ? 'Monthly' : 'One-time', monthly_fee: each || null }
+    try {
+      let t: Person['who']
+      const lead = target?.kind === 'Lead' ? people.leads.find((l) => l.id === target.id) : undefined
+      if (lead) {
+        const { client: c } = await leadToClient(lead, { address: more.address, gstin: more.gstin, billing: more.billing, monthly_fee: more.monthly_fee })
+        t = { lead: lead.id, client: c.id }
+        toast(c.name + ' is now a client. ' + numberOf(x) + ' created.')
+      } else t = target ? target.who : { client: (await clientNamed(client, more, people.clients)).client.id }
+      const same = (w: Person['who'] | undefined) => w?.client === t.client && w?.lead === t.lead
+      if (p && !same(p.data.who)) { const np = await linkProposal(p.id, t); if (np) onLinked?.(np) }
+      return same(x.data.who) ? x : await linkBill(x, t)
+    } catch (e) { toast(numberOf(x) + ' is saved, but the client is not linked: ' + why(e)); return x }
+  }
 
   async function forAll() {
     if (!confirm('Use this header, footer, logo and these colours on every invoice and letter?\n\nInvoices already sent also show it when you download them again. Ones with their own design keep it.')) return
@@ -241,7 +270,7 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
           : pf ? await saveBill(b!, { pf_number: typed, pf_date: date, pf_data: { ...data, payments, client: name } })
           : await createBill({ proposal_id: p?.id ?? b?.proposal_id ?? null, client: name, stage: final ? 'final' : 'proforma', data }, date, typed)
       toast(editing ? 'Saved.' : kind === 'convert' ? 'Converted to final invoice ' + x.number + '. The pro forma stays in the list.' : numberOf(x) + ' created.')
-      onDone(x)
+      onDone(await settle(x))
     } catch (e) { setErr('Not saved: ' + why(e)); setBusy(false) }
   }
 
@@ -329,7 +358,8 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
             </div>
           </details></section>
           {err && <p className="iv-err" role="alert">{err}</p>}
-          <button type="submit" className="btn" disabled={busy}>{busy ? 'Saving…' : WORDS[kind][1]}</button>
+          {willBe && (linked ? <p className="note">{willBe}</p> : <label className="lk-tick"><input type="checkbox" checked={link} onChange={(e) => setLink(e.target.checked)} /><span>{willBe}</span></label>)}
+          <button type="submit" className="btn" disabled={busy || people === undefined}>{busy ? 'Saving…' : WORDS[kind][1]}</button>
         </form>
         <Sheets paper={paper} co={co} />
       </div>

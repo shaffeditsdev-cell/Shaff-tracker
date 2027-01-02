@@ -25,6 +25,9 @@ export interface Client {
   start_date: string | null
   status: string
   notes: string
+  /** For proposals and invoices (49_lead_to_client.sql). */
+  address: string
+  gstin: string
   updated_at: string
   /** Deleted from Clients while tasks or content still use the name (14_clients_hidden.sql). */
   hidden: boolean
@@ -35,7 +38,7 @@ export type ClientFields = Omit<Client, 'id' | 'updated_at' | 'hidden'>
 export const clientKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
 export function blankClient(name = ''): ClientFields {
-  return { name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: '', services: [], monthly_fee: null, billing: 'Monthly', start_date: null, status: 'Active', notes: '' }
+  return { name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: '', services: [], monthly_fee: null, billing: 'Monthly', start_date: null, status: 'Active', notes: '', address: '', gstin: '' }
 }
 
 // ---- saving ----
@@ -53,7 +56,7 @@ const missingTable = (e: unknown) => {
 }
 const dupName = (e: unknown) => (e as { code?: string } | null)?.code === '23505'
 const FIELDS: string = 'id, name, contact_person, phone, email, instagram, website, location, services, monthly_fee, start_date, status, notes, updated_at'
-const fix = (c: Client): Client => ({ ...blankClient(), ...c, billing: c.billing || 'Monthly', hidden: !!c.hidden, services: c.services || [], monthly_fee: c.monthly_fee === null || c.monthly_fee === undefined ? null : Number(c.monthly_fee) })
+const fix = (c: Client): Client => ({ ...blankClient(), ...c, address: c.address || '', gstin: c.gstin || '', billing: c.billing || 'Monthly', hidden: !!c.hidden, services: c.services || [], monthly_fee: c.monthly_fee === null || c.monthly_fee === undefined ? null : Number(c.monthly_fee) })
 
 // Deleted names, kept in this browser until 14_clients_hidden.sql adds the hidden column.
 const HKEY = 'shaff-clients-hidden-v1'
@@ -61,9 +64,12 @@ let hasHidden = true
 // False until 44_money_in_one_place.sql adds the billing column: every client then counts as Monthly.
 let hasBilling = true
 export const billingMissing = () => mode === 'db' && !hasBilling
-const cols = () => FIELDS + (hasBilling ? ', billing' : '') + (hasHidden ? ', hidden' : '')
+/** False until 49_lead_to_client.sql adds the address and the GSTIN. */
+let hasAddress = true
+export const clientsHaveAddress = () => mode === 'local' || hasAddress
+const cols = () => FIELDS + (hasAddress ? ', address, gstin' : '') + (hasBilling ? ', billing' : '') + (hasHidden ? ', hidden' : '')
 /** Leave out what the database does not have yet. */
-const known = <T extends { billing?: string }>(row: T): T => { if (hasBilling) return row; const { billing: _b, ...rest } = row; return rest as T } // eslint-disable-line @typescript-eslint/no-unused-vars
+const known = <T extends object>(row: T): T => Object.fromEntries(Object.entries(row).filter(([k]) => (hasBilling || k !== 'billing') && (hasAddress || (k !== 'address' && k !== 'gstin')))) as T
 function readHidden(): string[] {
   try { const a = JSON.parse(localStorage.getItem(HKEY) || '[]'); return Array.isArray(a) ? a : [] } catch { return [] }
 }
@@ -83,8 +89,9 @@ const missingHidden = (e: unknown) => {
 const shown = (): { hidden?: boolean } => (mode === 'local' || hasHidden ? { hidden: false } : {})
 
 export async function listClients(): Promise<Client[]> {
-  hasHidden = hasBilling = true
+  hasHidden = hasBilling = hasAddress = true
   let r = await sb.from('clients').select(cols()).order('name')
+  if (r.error && /address|gstin/i.test(r.error.message || '')) { hasAddress = false; r = await sb.from('clients').select(cols()).order('name') }
   if (r.error && /billing/i.test(r.error.message || '')) { hasBilling = false; r = await sb.from('clients').select(cols()).order('name') }
   if (r.error && missingHidden(r.error)) { hasHidden = false; r = await sb.from('clients').select(cols()).order('name') }
   if (r.error) {

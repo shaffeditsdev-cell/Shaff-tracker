@@ -7,9 +7,12 @@ import { listCalendars, type ClientCalendar } from '../calendar'
 import '../styles/clients.css'
 import type { ContentEntry, Task } from '../types'
 import { CPill, DueText, Pill } from './bits'
-import { addClient, BILLING, billingMissing, blankClient, CLIENT_STATUS, clientKey, clientsMode, deleteClient, hiddenColumnMissing, hiddenHere, hideClient, listClients, saveClient, type Client, type ClientFields } from './clientData'
+import { addClient, BILLING, billingMissing, blankClient, CLIENT_STATUS, clientKey, clientsHaveAddress, clientsMode, deleteClient, hiddenColumnMissing, hiddenHere, hideClient, listClients, saveClient, type Client, type ClientFields } from './clientData'
 import { isCleared, whoText, isDone, SERV, toast } from './lib'
-import { listProposals, periodDate, type Proposal } from './proposalData'
+import { listLeads, type Lead } from './leadData'
+import { personOf, sameName } from './links'
+import Papers from './Papers'
+import { listProposals, type Proposal } from './proposalData'
 import { ClientDrive } from './Drive'
 import { LogoButton } from './ClientLogo'
 import { saveClientLogo, useLogos } from './items'
@@ -31,6 +34,7 @@ export default function Clients() {
   const [list, setList] = useState<Client[] | null>(null)
   const [err, setErr] = useState('')
   const [proposals, setProposals] = useState<Proposal[]>([])
+  const [leads, setLeads] = useState<Lead[]>([])
   const [calendars, setCalendars] = useState<ClientCalendar[]>([])
   /** A new client being filled in, not saved yet. */
   const [draft, setDraft] = useState<ClientFields | null>(null)
@@ -44,7 +48,8 @@ export default function Clients() {
 
   useEffect(() => {
     listClients().then(setList).catch((e) => { setErr(e?.message || 'Could not load clients.'); setList([]) })
-    listProposals().then(setProposals).catch(() => {})
+    // Leads first: a proposal for a lead is not a client yet.
+    listLeads().then(setLeads).catch(() => {}).then(() => listProposals()).then(setProposals).catch(() => {})
     if (calOwner) listCalendars().then(setCalendars).catch(() => {})
   }, [calOwner])
 
@@ -64,10 +69,14 @@ export default function Clients() {
     }
     for (const t of tasks) row(t.client)?.work.tasks.push(t)
     for (const c of content) row(c.client)?.work.content.push(c)
-    for (const p of proposals) row(p.client)?.work.proposals.push(p)
+    for (const p of proposals) {
+      const who = personOf(p.data.who, { leads, clients: list || [] })
+      if (who) { if (who.kind === 'Client') row(who.name)?.work.proposals.push(p) }
+      else if (m.has(clientKey(p.client)) || !leads.some((l) => sameName(l.name, p.client))) row(p.client)?.work.proposals.push(p)
+    }
     for (const c of calendars) row(c.client_name)?.work.calendars.push(c)
     return [...m.values()].filter((r) => !gone.has(r.key)).sort((a, b) => (a.client ? 0 : 1) - (b.client ? 0 : 1) || a.name.localeCompare(b.name))
-  }, [list, hid, tasks, content, proposals, calendars])
+  }, [list, hid, tasks, content, proposals, leads, calendars])
 
   const open = (id: number | null) => { setDraft(null); set({ cliId: id, delArm: false }, true); window.scrollTo(0, 0) }
 
@@ -203,7 +212,7 @@ export default function Clients() {
 function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
   isNew?: boolean; start: ClientFields; row: Row | null; onBack: () => void; onSave: (f: ClientFields) => Promise<void>; onDelete?: () => Promise<void>
 }) {
-  const { go, set } = useStore()
+  const { go, set, ui } = useStore()
   const [f, setF] = useState<ClientFields>(() => ({ ...blankClient(), ...start }))
   const [busy, setBusy] = useState(false)
   const [cropping, setCropping] = useState(false)
@@ -268,6 +277,10 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
             {f.billing === 'Monthly' && <label>Monthly fee (₹)<input type="number" min={0} step={500} inputMode="numeric" value={f.monthly_fee ?? ''} placeholder="0"
               onChange={(e) => up('monthly_fee', e.target.value === '' ? null : Math.max(0, Number(e.target.value)))} /></label>}
           </div>
+          {clientsHaveAddress() && <div className="fields">
+            <label>Address<textarea className="lk-addr" rows={2} maxLength={300} value={f.address} placeholder="For proposals and invoices" onChange={(e) => up('address', e.target.value)} /></label>
+            <label>GST number<input value={f.gstin} maxLength={15} placeholder="If they have one" onChange={(e) => up('gstin', e.target.value.toUpperCase())} /></label>
+          </div>}
           <div className="cl-svc-pick" role="group" aria-label="Services">
             <span>Services</span>
             <div>{SERV.map((s) => {
@@ -289,6 +302,7 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
         </div>
 
         <div className="cl-work">
+          {!isNew && ui.cliId !== null && <Papers kind="Client" id={ui.cliId} />}
           {!isNew && start.name && <ClientDrive clientKey={clientKey(start.name)} clientName={start.name} canEdit />}
           <section className="panel">
             <h2>Tasks <span className="sub">{tasks.filter((t) => !isDone(t)).length} open</span></h2>
@@ -310,15 +324,6 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
             ))}</div> : <p className="empty">No ideas or copy for this client yet.</p>}
           </section>
 
-          <section className="panel">
-            <h2>Proposals <span className="sub">{work.proposals.length}</span></h2>
-            {work.proposals.length ? <div className="cl-rows">{work.proposals.map((p) => (
-              <button key={p.id} className="cl-row" onClick={() => { set({ tab: 'proposals', propId: p.id, inv: '', cliId: null }, true); window.scrollTo(0, 0) }}>
-                <span className="cl-row-t"><b>{p.client}</b><span className="sub">{p.data.periodFrom ? periodDate(p.data.periodFrom) + ' – ' + periodDate(p.data.periodTo) : 'No period set'}</span></span>
-                <span className="sub">Open →</span>
-              </button>
-            ))}</div> : <p className="empty">No proposals for this client yet.</p>}
-          </section>
 
           {!!work.calendars.length && (
             <section className="panel">

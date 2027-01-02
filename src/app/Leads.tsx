@@ -1,10 +1,12 @@
 // Leads (Founder and Developer): possible clients, from first contact to won or lost,
 // with the next follow-up date. "Make client" turns a won lead into a client.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import '../styles/clients.css'
-import { addClient, blankClient, clientKey, listClients, saveClient, type ClientFields } from './clientData'
-import { addLead, blankLead, deleteLead, leadsHaveWebsite, leadsMode, leadsStuck, listLeads, OPEN_STAGES, saveLead, SOURCES, STAGES, type Lead, type LeadFields } from './leadData'
+import { listClients, type Client } from './clientData'
+import { addLead, blankLead, deleteLead, leadsHaveLinks, leadsHaveWebsite, leadsMode, leadsStuck, listLeads, OPEN_STAGES, saveLead, SOURCES, STAGES, type Lead, type LeadFields } from './leadData'
 import { fmtD, iso, SERV, toast } from './lib'
+import { clientOfLead, leadToClient } from './links'
+import Papers from './Papers'
 import { useStore } from './store'
 
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 0 })
@@ -27,6 +29,7 @@ function followText(d: string | null): { text: string; late: boolean } {
 export default function Leads() {
   const { ui, set } = useStore()
   const [list, setList] = useState<Lead[] | null>(null)
+  const [clients, setClients] = useState<Client[]>([])
   const [err, setErr] = useState('')
   const [draft, setDraft] = useState<LeadFields | null>(null)
   const [q, setQ] = useState('')
@@ -34,6 +37,7 @@ export default function Leads() {
 
   useEffect(() => {
     listLeads().then(setList).catch((e) => { setErr(e?.message || 'Could not load leads.'); setList([]) })
+    listClients().then(setClients).catch(() => {})
   }, [])
 
   const open = (id: number | null) => { setDraft(null); set({ leadId: id, delArm: false }, true); window.scrollTo(0, 0) }
@@ -51,15 +55,11 @@ export default function Leads() {
   /** Copy a lead into Clients (or open the client if one has that name), and mark the lead Won. */
   async function makeClient(l: Lead, f: LeadFields) {
     try {
-      const fields: ClientFields = {
-        ...blankClient(f.name.trim()), contact_person: f.contact_person, phone: f.phone, email: f.email, instagram: f.instagram, website: f.website,
-        location: f.location, services: f.services, monthly_fee: f.budget, start_date: iso(0), status: 'Onboarding', notes: f.notes,
-      }
-      const existing = (await listClients()).find((c) => clientKey(c.name) === clientKey(f.name))
-      const c = existing && !existing.hidden ? existing : existing ? await saveClient(existing.id, fields) : await addClient(fields)
-      const won = await saveLead(l.id, { ...f, stage: 'Won' })
+      // What was typed but not saved yet counts too.
+      const { client: c, lead: won, isNew } = await leadToClient(await saveLead(l.id, f), { monthly_fee: f.budget })
       setList((x) => (x || []).map((y) => (y.id === won.id ? won : y)))
-      toast(existing && !existing.hidden ? c.name + ' is already a client. Lead marked Won.' : c.name + ' is now a client.')
+      setClients((x) => [...x.filter((y) => y.id !== c.id), c])
+      toast(!isNew ? c.name + ' is already a client. Lead marked Won.' : c.name + ' is now a client.')
       set({ tab: 'clientList', cliId: c.id, leadId: null }, true)
       window.scrollTo(0, 0)
     } catch (e) { toast('Could not make the client: ' + ((e as Error)?.message || 'try again.')) }
@@ -81,6 +81,7 @@ export default function Leads() {
     return (
       <Editor key={l.id} start={l} onBack={() => open(null)}
         onSave={async (f) => { const n = await saveLead(l.id, f); setList((x) => (x || []).map((y) => (y.id === n.id ? n : y))); toast('Saved.') }}
+        client={clientOfLead(l, clients)} onClient={(id) => { set({ tab: 'clientList', cliId: id, leadId: null }, true); window.scrollTo(0, 0) }} papers={<Papers kind="Lead" id={l.id} />}
         onMakeClient={(f) => makeClient(l, f)}
         onDelete={() => remove(l)} />
     )
@@ -134,7 +135,7 @@ export default function Leads() {
               <div className="top">
                 <span className="cl-av" aria-hidden="true">{l.name.charAt(0).toUpperCase()}</span>
                 <span className="cl-top-r">
-                  <span className={'tag ' + (STAGE_TAG[l.stage] || 'st0')}>{l.stage}</span>
+                  <span className={'tag ' + (STAGE_TAG[l.stage] || 'st0')}>{clientOfLead(l, clients) ? 'Converted' : l.stage}</span>
                   <button className="cl-del" aria-label={'Delete ' + l.name} title="Delete lead" onClick={(e) => { e.stopPropagation(); remove(l) }}>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6" /></svg>
                   </button>
@@ -158,8 +159,10 @@ export default function Leads() {
 
 // ---------------------------------------------------------------- one lead
 
-function Editor({ isNew = false, start, onBack, onSave, onMakeClient, onDelete }: {
+function Editor({ isNew = false, start, client, onClient, papers, onBack, onSave, onMakeClient, onDelete }: {
   isNew?: boolean; start: LeadFields; onBack: () => void; onSave: (f: LeadFields) => Promise<void>
+  /** The client this lead became. */
+  client?: Client; onClient?: (id: number) => void; papers?: ReactNode
   onMakeClient?: (f: LeadFields) => Promise<void>; onDelete?: () => Promise<void>
 }) {
   const [f, setF] = useState<LeadFields>(() => ({ ...blankLead(), ...start }))
@@ -211,6 +214,10 @@ function Editor({ isNew = false, start, onBack, onSave, onMakeClient, onDelete }
           <label>Budget per month (₹)<input type="number" min={0} step={500} inputMode="numeric" value={f.budget ?? ''} placeholder="0"
             onChange={(e) => up('budget', e.target.value === '' ? null : Math.max(0, Number(e.target.value)))} /></label>
         </div>
+        {leadsHaveLinks() && <div className="fields">
+          <label>Address<textarea className="lk-addr" rows={2} maxLength={300} value={f.address} placeholder="For proposals and invoices" onChange={(e) => up('address', e.target.value)} /></label>
+          <label>GST number<input value={f.gstin} maxLength={15} placeholder="If they have one" onChange={(e) => up('gstin', e.target.value.toUpperCase())} /></label>
+        </div>}
         <div className="cl-svc-pick" role="group" aria-label="Services they want">
           <span>Services they want</span>
           <div>{SERV.map((s) => {
@@ -229,12 +236,16 @@ function Editor({ isNew = false, start, onBack, onSave, onMakeClient, onDelete }
             {web && <a className="btn ghost" href={web} target="_blank" rel="noopener noreferrer">Website</a>}
           </div>
         )}
-        {onMakeClient && f.stage !== 'Lost' && (
+        {client && <div className="callout"><div><b>✓ Converted to client</b><div className="sub">{client.name} is in Clients. This lead stays here with its history.</div></div>
+          <button className="btn" type="button" onClick={() => { if (!dirty || confirm('Leave without saving your changes?')) onClient!(client.id) }}>Open client →</button></div>}
+        {onMakeClient && !client && f.stage !== 'Lost' && (
           <div className="callout"><div><b>{f.stage === 'Won' ? 'Won this one?' : 'Closing the deal?'}</b>
-            <div className="sub">Make it a client: their details move to Clients and this lead is marked Won.</div></div>
+            <div className="sub">Make it a client now, or raise a pro forma invoice and it becomes one by itself. The lead stays here, marked Converted.</div></div>
             <button className="btn" disabled={busy || !f.name.trim()} onClick={() => run(() => onMakeClient(f))}>Make client →</button></div>
         )}
       </div>
+
+      {papers}
 
       <div className="confirm-bar on-dark">
         {isNew ? <button className="btn ghost" disabled={busy} onClick={onBack}>Cancel</button> : <span className="sub cb-hint">{dirty ? 'You have unsaved changes.' : 'All changes saved.'}</span>}
