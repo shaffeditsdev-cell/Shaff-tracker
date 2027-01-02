@@ -9,7 +9,9 @@ import {
   askName, askNow, createBill, changesIn, isMonthly, lastDay, lineFor, lineTotal, listBills, makeFinal, nextAsk, NotSetUp, offerOf, paidOf, partsOf, plusMonths, r2, saveBill, servicesOf, TAXES, totals,
   type Ask, type Bill, type BillData, type Line, type Tax,
 } from './billData'
-import { day, invoicePages, paperOf, type Paper } from './InvoiceDoc'
+import { loadAll, saveSettings } from '../docs/docData'
+import { LookFields, ownLook } from '../docs/LookFields'
+import { day, footName, invoicePages, paperOf, type Paper } from './InvoiceDoc'
 import { iso, toast } from './lib'
 import { PAGE_H, PAGE_W, pagesPdf } from './pagePdf'
 import type { Proposal } from './proposalData'
@@ -45,12 +47,12 @@ export default function Invoices({ at, proposals, go, onProposal }: P) {
   const missing = <div className="iv-stack"><p className="note">This was not found.</p><div>{back}</div></div>
   if (kind === 'proforma' || kind === 'final') {
     const p = proposals.find((x) => x.id === +id)
-    return p ? <Form key={at} kind={kind} p={p} bills={bills} co={co} onCancel={() => onProposal(p.id)} onDone={(b) => { put(b); go(String(b.id)) }} /> : missing
+    return p ? <Form key={at} kind={kind} p={p} bills={bills} co={co} onCo={setCo} onCancel={() => onProposal(p.id)} onDone={(b) => { put(b); go(String(b.id)) }} /> : missing
   }
   const b = bills.find((x) => x.id === +id)
   if (!b) return missing
   const p = proposals.find((x) => x.id === b.proposal_id)
-  if (kind && b.status === 'open' && !(kind === 'convert' && b.stage === 'final')) return <Form key={at} kind={kind as Kind} b={b} p={p} bills={bills} co={co} onCancel={() => go(String(b.id))} onDone={(x) => { put(x); go(String(x.id)) }} />
+  if (kind && b.status === 'open' && !(kind === 'convert' && b.stage === 'final')) return <Form key={at} kind={kind as Kind} b={b} p={p} bills={bills} co={co} onCo={setCo} onCancel={() => go(String(b.id))} onDone={(x) => { put(x); go(String(x.id)) }} />
   return <One key={b.id} b={b} p={p} co={co} put={put} go={go} back={back} onProposal={onProposal} />
 }
 
@@ -137,7 +139,7 @@ const WORDS: Record<Kind, [string, string]> = {
 }
 const draft = (l: Line): Draft => { const { amount, ...x } = l; return { ...x, amt: amount ? String(amount) : '' } }
 
-function Form({ kind, b, p, bills, co, onCancel, onDone }: { kind: Kind; b?: Bill; p?: Proposal; bills: Bill[]; co: Company; onCancel: () => void; onDone: (b: Bill) => void }) {
+function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b?: Bill; p?: Proposal; bills: Bill[]; co: Company; onCo: (c: Company) => void; onCancel: () => void; onDone: (b: Bill) => void }) {
   const final = kind === 'final' || kind === 'convert' || (kind === 'edit' && b?.stage === 'final')
   const services = p ? servicesOf(p.data) : []
   const [client, setClient] = useState(b?.client || p?.client || '')
@@ -146,13 +148,13 @@ function Form({ kind, b, p, bills, co, onCancel, onDone }: { kind: Kind; b?: Bil
     : services.filter((s) => s.picked >= 0 && s.options[s.picked]).map((s) => lineFor(s, s.picked))).map(draft))
   const [date, setDate] = useState((kind === 'edit' && (b!.stage === 'final' ? b!.issued : b!.pf_date)) || iso(0))
   const [d, setD] = useState<BillData>(() => {
-    if (b && kind === 'next') return { ...b.data, from: plusMonths(b.data.from, b.data.months), months: 1, due: iso(7), ask: b.data.parts.length ? { k: 'part', i: 0 } : { k: 'full' } }
-    if (b) return { ...b.data, due: kind === 'convert' && b.data.due < iso(0) ? iso(7) : b.data.due }
+    if (b && kind === 'next') return { ...b.data, foot: undefined, from: plusMonths(b.data.from, b.data.months), months: 1, due: iso(7), ask: b.data.parts.length ? { k: 'part', i: 0 } : { k: 'full' } }
+    if (b) return { ...b.data, foot: kind === 'convert' ? undefined : b.data.foot, due: kind === 'convert' && b.data.due < iso(0) ? iso(7) : b.data.due }
     // Filled in from the client's last invoice; payment details and GST from the last one of anybody.
     const same = bills.find((x) => x.client.trim().toLowerCase() === (p?.client || '').trim().toLowerCase()), last = bills[0], parts = partsOf(p!.data)
     return {
       lines: [], from: p!.data.periodFrom || iso(0).slice(0, 8) + '01', months: 1, address: same?.data.address || '', gstin: same?.data.gstin || '', tax: (same || last)?.data.tax || 'local', sac: last?.data.sac || '',
-      due: iso(7), payTo: last?.data.payTo || '', parts, ask: parts.length && !final ? { k: 'part', i: 0 } : { k: 'full' }, look: p!.data.look,
+      due: iso(7), payTo: bills.find((x) => x.data.payTo.trim())?.data.payTo || '', parts, ask: parts.length && !final ? { k: 'part', i: 0 } : { k: 'full' }, look: p!.data.look,
     }
   })
   const [busy, setBusy] = useState(false)
@@ -177,6 +179,17 @@ function Form({ kind, b, p, bills, co, onCancel, onDone }: { kind: Kind; b?: Bil
   data.ask = nextAsk(data, payments, payments)
   const sums = totals(data), paid = paidOf(payments)
   const paper: Paper = { final, client: client.trim() || 'Client name', number: kind === 'edit' ? numberOf(b!) : 'Number given on saving', date, pfNumber: kind === 'convert' || kind === 'edit' ? (final && b!.pf_number) || '' : '', data, payments }
+
+  async function forAll() {
+    if (!confirm('Use this header, footer, logo and these colours on every invoice and letter?\n\nInvoices already sent also show it when you download them again. Ones with their own design keep it.')) return
+    setBusy(true); setErr('')
+    try {
+      const { settings } = await loadAll(), company = { ...settings.company, ...d.brand }
+      await saveSettings({ ...settings, company })
+      onCo(company); up({ brand: undefined }); toast('Every invoice and letter now uses this design.')
+    } catch (e) { setErr('Not saved: ' + why(e)) }
+    setBusy(false)
+  }
 
   async function save() {
     if (busy) return
@@ -262,9 +275,19 @@ function Form({ kind, b, p, bills, co, onCancel, onDone }: { kind: Kind; b?: Bil
             {text('Client address (optional)', d.address, (v) => up({ address: v }), { area: true, max: 300 })}
             {text('Client GSTIN (optional)', d.gstin, (v) => up({ gstin: v.toUpperCase() }), { max: 15 })}
             <div className="pp-two">{text('Invoice date', date, setDate, { type: 'date' })}{text('Pay by', d.due, (v) => up({ due: v }), { type: 'date' })}</div>
+            {!d.payTo.trim() && paid < sums.total && <p className="iv-err">Add your bank account or UPI ID here. Without it, the PDF does not say where to pay.</p>}
             {text('Payment details', d.payTo, (v) => up({ payTo: v }), { area: true, max: 400, hint: 'Your bank account or UPI ID. Remembered for the next invoice.' })}
             {text('SAC code (optional)', d.sac, (v) => up({ sac: v }), { max: 12 })}
           </section>
+          <section className="iv-box"><details className="iv-look">
+            <summary>Header &amp; footer</summary>
+            <div className="iv-stack">
+              <p className="pp-note">{d.brand ? 'This invoice has its own header and footer.' : 'The logo, text and colours at the top and bottom of the page.'} Changes here are for this invoice only.</p>
+              {d.brand && <div className="iv-acts"><button type="button" className="btn ghost" disabled={busy} onClick={forAll}>Use on every invoice</button><button type="button" className="btn ghost" onClick={() => up({ brand: undefined })}>Back to company design</button></div>}
+              {text('Name in the footer', d.foot ?? footName(final, d), (v) => up({ foot: v === footName(final, d) ? undefined : v }), { max: 60 })}
+              <LookFields page={false} look={{ ...co, ...d.brand }} base={co} onChange={(x) => up({ brand: ownLook({ ...d.brand, ...x }, co) })} />
+            </div>
+          </details></section>
           {err && <p className="iv-err" role="alert">{err}</p>}
           <button type="submit" className="btn" disabled={busy}>{busy ? 'Saving…' : WORDS[kind][1]}</button>
         </form>
@@ -357,6 +380,7 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
               <ul className="iv-changes">{changes.map((c) => <li key={c.key}>{c.text}</li>)}</ul>
               <div className="iv-acts"><button type="button" className="btn ghost" onClick={() => go('edit-' + b.id)}>Review and update</button><button type="button" className="btn ghost" disabled={!!busy} onClick={() => write({ data: { ...b.data, seen: offerOf(p!.data) } }, 'Kept as it is.')}>Keep as it is</button></div>
             </div>}
+            {open && left > 0 && !b.data.payTo.trim() && <p className="iv-err">This invoice does not say where to pay. Tap Edit and add your bank account or UPI ID before you send it.</p>}
             <div className="iv-acts">
               {open && <button type="button" className="btn ghost" onClick={() => go('edit-' + b.id)}>Edit {final ? 'invoice' : 'pro forma'}</button>}
               {typeof navigator.share === 'function' && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => pdf(true)}>{busy === 'share' ? 'Making the PDF…' : 'Share'}</button>}

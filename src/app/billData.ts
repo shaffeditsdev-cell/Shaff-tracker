@@ -2,6 +2,7 @@
 // with its payments, so nothing is typed or counted twice. Saved in the database only (45_proposal_invoices.sql).
 import { sb } from '../supa'
 import { nextCode } from './docCode'
+import type { Company } from '../docs/engine'
 import { DEFAULT_LOOK, type PlanKey, type ProposalData, type ProposalLook } from './proposalData'
 
 export const GST = 18
@@ -35,6 +36,10 @@ export interface BillData {
   parts: Part[]
   ask: Ask
   look: ProposalLook
+  /** This invoice's own header, footer, logo and colours, over the ones set for the company. */
+  brand?: Partial<Company>
+  /** Its name in the footer; empty = Pro forma invoice, Invoice or Tax invoice. */
+  foot?: string
   /** What the proposal said when this was last saved, to point out later changes to it. Nothing follows the proposal by itself. */
   seen?: Offer
 }

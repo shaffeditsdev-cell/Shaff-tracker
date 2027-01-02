@@ -94,8 +94,9 @@ Each proposal has **Pro forma invoice** and **Final invoice** (on its card and i
 - **Pay now** on the PDF is the part being asked for (50% advance, then 25%...), worked out from what was already received.
 - **Months:** monthly work is billed for 1 to 12 months at a time; **Bill the month after** starts the next one.
 - **Editing:** the proposal, the pro forma and the final invoice can all be edited at any time. Editing a proposal never changes its invoices by itself: the invoice shows what changed and asks.
+- **Header & footer:** the logo, text and colours can be changed on each invoice (Edit > Header & footer), or for every invoice and letter at once. Proposals have their own under **Header, footer, logo & colours**.
 - **Numbers:** `SE-PI-2027-001` and `SE-INV-2027-001`. Invoices can be cancelled, never deleted, so no number is used twice. They stay when their proposal is deleted.
-- Payments typed here are not added to Business.
+- **Business** reads the invoices each time it opens, so a payment is typed once, on the invoice. Amounts there are without GST. Monthly work replaces that client's monthly fee for the month; a pro forma counts once something is paid on it, a cancelled invoice never (`src/app/invoiceIncome.ts`).
 
 Setup: run `supabase/45_proposal_invoices.sql` once (after `12_proposals.sql`).
 

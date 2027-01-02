@@ -61,8 +61,10 @@ export interface Entry {
   repeats: boolean
   source_key: string | null
   notes: string
+  /** The invoice this row is read from (invoiceIncome.ts). Such a row is not in the database and changes on the invoice only. */
+  bill?: number
 }
-export type EntryFields = Omit<Entry, 'id'>
+export type EntryFields = Omit<Entry, 'id' | 'bill'>
 
 export const blankPerson = (): PersonFields => ({ profile_id: null, name: '', kind: 'Freelancer', monthly_pay: null, start_month: null, active: true, notes: '' })
 export const blankEntry = (month: string, kind: Entry['kind']): EntryFields =>

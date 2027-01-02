@@ -518,8 +518,12 @@ export function scopeKeys(d: ProposalData): ScopeKey[] {
 }
 
 /** The agency's own logo, name and the three brand colours on the proposal. logo '' = the white Shaff Edits logo. */
-export interface ProposalLook { logo: string; name: string; dark: string; lime: string; blue: string }
+/** logoSize: percent of the usual size; left out = 100. */
+export interface ProposalLook { logo: string; logoSize?: number; name: string; dark: string; lime: string; blue: string }
 export const DEFAULT_LOOK: ProposalLook = { logo: '', name: 'Shaff Edits', dark: '#000000', lime: '#aeff00', blue: '#2641ff' }
+
+export const WORDS = { section: 'Section', prepFor: 'Prepared for', prepBy: 'Prepared by', period: 'Period' }
+export type Words = typeof WORDS
 
 export interface ProposalData {
   client: string
@@ -530,6 +534,8 @@ export interface ProposalData {
   periodTo: string
   coverTitle: string
   coverSub: string
+  /** Words of the strip at the foot of the cover and above each page's title; left out = the usual ones (WORDS). */
+  words?: Partial<Words>
   header: string
   helloTitle: string
   tagline: string

@@ -12,8 +12,8 @@ import { PAGE_H, PAGE_W, pagesPdf } from './pagePdf'
 import {
   brandTotal, createProposal, DEFAULT_LOOK, deleteProposal, listProposals, logoFromFile, money, PAGE_MODES, PAGES, periodDate, saveProposal, SCOPE_NAMES, scopeKeys, SERVICES, storageMode, taglineFor, taglineIsAuto, template, unifiedPages, autoTagline,
   autoStrategyIntro, autoStrategyTitle, autoCoreText, autoCoreWord, coreTextFor, coreTextIsAuto, coreWordFor, coreWordIsAuto, pillarsAreAuto, pillarsFor, strategyIntroFor, strategyIntroIsAuto, strategyTitleFor, strategyTitleIsAuto,
-  newBlock, newCustomPage, uid,
-  type Bg, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ProposalLook, type ScopePage,
+  newBlock, newCustomPage, uid, WORDS,
+  type Bg, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ProposalLook, type ScopePage, type Words,
 } from './proposalData'
 import { useStore } from './store'
 import ClientLogo from './ClientLogo'
@@ -497,7 +497,31 @@ function Logos({ d, up }: { d: ProposalData; up: Up }) {
   )
 }
 
-/** Shaff Edits side of the proposal: logo, name and colours. */
+/** The words at the top of every page, at the foot of the cover and at the foot of the last page. */
+function HeadFoot({ d, up }: { d: ProposalData; up: Up }) {
+  const w = wordsOf(d)
+  const word = (k: keyof Words, label: string) => <F label={label} value={w[k]} onChange={(v) => up({ words: { ...d.words, [k]: v } })} />
+  return (
+    <>
+      <p className="pp-h">Header, on every page</p>
+      <F label="Name, top left" value={d.look.name} onChange={(v) => up({ look: { ...d.look, name: v } })} />
+      <F label="Title line, next to it" value={d.header} onChange={(v) => up({ header: v })} />
+      <p className="pp-note">Scope and Process pages can have their own title line: change it in those sections.</p>
+      {word('section', 'Word before the page number')}
+      <p className="pp-h">Footer of the cover</p>
+      {word('prepFor', 'Above the client name')}
+      <div className="pp-two">{word('prepBy', 'Above our logo')}{word('period', 'Above the dates')}</div>
+      <p className="pp-note">The client name, code and dates come from Client &amp; details.</p>
+      <p className="pp-h">Footer of the last page</p>
+      <div className="pp-two">
+        <F label="Email" value={d.email} onChange={(v) => up({ email: v })} />
+        <F label="Website" value={d.website} onChange={(v) => up({ website: v })} />
+      </div>
+    </>
+  )
+}
+
+/** Shaff Edits side of the proposal: logo and colours. */
 function LookFields({ look, onChange }: { look: ProposalLook; onChange: (l: ProposalLook) => void }) {
   const file = useRef<HTMLInputElement>(null)
   const set = (p: Partial<ProposalLook>) => onChange({ ...look, ...p })
@@ -513,7 +537,7 @@ function LookFields({ look, onChange }: { look: ProposalLook; onChange: (l: Prop
           if (f) try { set({ logo: await logoFromFile(f) }) } catch { toast('Could not read that image. Use a PNG or JPG.') }
         }} />
       </div>
-      <F label="Name at the top of every page" value={look.name} onChange={(v) => set({ name: v })} />
+      <label className="pp-f"><span>Logo size: {look.logoSize || 100}%</span><input type="range" min={50} max={150} step={5} value={look.logoSize || 100} onChange={(e) => set({ logoSize: +e.target.value === 100 ? undefined : +e.target.value })} /></label>
       <p className="pp-h">Colours</p>
       {([['dark', 'Dark pages and bars'], ['lime', 'Lime: pages, dots and highlights'], ['blue', 'Blue: closing page, dots and numbers']] as const).map(([k, l]) => (
         <label key={k} className="pp-color"><input type="color" value={look[k]} onChange={(e) => set({ [k]: e.target.value })} /><span>{l}</span>
@@ -560,13 +584,9 @@ function Side({ d, up, jump, codes }: { d: ProposalData; up: Up; jump: (k: strin
           <F label="Period to" type="date" value={d.periodTo} onChange={(v) => up({ periodTo: v })} />
         </div>
         <Logos d={d} up={up} />
-        <F label="Header on every page" value={d.header} onChange={(v) => up({ header: v })} />
-        <div className="pp-two">
-          <F label="Email" value={d.email} onChange={(v) => up({ email: v })} />
-          <F label="Website" value={d.website} onChange={(v) => up({ website: v })} />
-        </div>
       </Sec>
-      <Sec title="Our logo & colours" {...sp}>
+      <Sec title="Header, footer, logo & colours" {...sp}>
+        <HeadFoot d={d} up={up} />
         <LookFields look={d.look} onChange={(look) => up({ look })} />
       </Sec>
       <Sec k="cover" title="Cover" {...sp}>
@@ -816,13 +836,15 @@ function Fit({ max, children, className, dep, lines = 1 }: { max: number; childr
 }
 
 const Dot = ({ c }: { c: 'lime' | 'blue' }) => <span className={'pp-dot ' + c} />
+const wordsOf = (d: ProposalData) => ({ ...WORDS, ...d.words })
+const logoScale = (d: ProposalData) => Math.min(1.5, Math.max(0.5, (d.look.logoSize || 100) / 100))
 const nn = (i: number) => String(i).padStart(2, '0')
 
 function Head({ d, n, header }: { d: ProposalData; n: number; header?: string }) {
   return (
     <>
       <div className="pg-head"><span>{d.look.name}</span><span>{header ?? d.header}</span></div>
-      <div className="pg-sec">Section {nn(n)}</div>
+      <div className="pg-sec">{wordsOf(d).section} {nn(n)}</div>
     </>
   )
 }
@@ -942,6 +964,7 @@ function Rows({ items, cls }: { items: Item[]; cls: string }) {
 }
 
 function Cover({ d }: { d: ProposalData }) {
+  const w = wordsOf(d)
   const words = d.coverTitle.trim().split(/\s+/).filter(Boolean)
   return (
     <section className="pg black cover">
@@ -951,9 +974,9 @@ function Cover({ d }: { d: ProposalData }) {
       </Fit>
       <p className="pg-cover-s">{d.coverSub}</p>
       <div className="pg-foot">
-        <div><small>Prepared for</small><b>{d.client || '—'}</b>{d.ref && <small className="ref">{d.ref}</small>}</div>
-        <div className="mid"><small>Prepared by</small><img src={d.look.logo || LOGO_W} alt={d.look.name} /></div>
-        <div className="r"><small>Period</small><b>{d.periodFrom ? periodDate(d.periodFrom) + ' – ' + periodDate(d.periodTo) : '—'}</b></div>
+        <div><small>{w.prepFor}</small><b>{d.client || '—'}</b>{d.ref && <small className="ref">{d.ref}</small>}</div>
+        <div className="mid"><small>{w.prepBy}</small><img src={d.look.logo || LOGO_W} alt={d.look.name} style={{ width: 78 * logoScale(d) }} /></div>
+        <div className="r"><small>{w.period}</small><b>{d.periodFrom ? periodDate(d.periodFrom) + ' – ' + periodDate(d.periodTo) : '—'}</b></div>
       </div>
     </section>
   )
@@ -1275,7 +1298,7 @@ function Close({ d, n }: { d: ProposalData; n: number }) {
       <Head d={d} n={n} />
       <Fit max={150} dep={d.closeTitle1 + d.closeTitle2} className="pg-close-t"><span>{d.closeTitle1}</span><br /><span className="l">{d.closeTitle2}</span></Fit>
       <div className="pg-hands">
-        <span className="box"><img src={d.look.logo || LOGO_W} alt={d.look.name} /></span>
+        <span className="box"><img src={d.look.logo || LOGO_W} alt={d.look.name} style={d.look.logoSize ? { transform: `scale(${Math.min(1.15, logoScale(d))})` } : undefined} /></span>
         <span className="shake"><Shake /></span>
         {d.logos.map((s, i) => <span key={i} className="box"><img className="wht" src={s} alt="" /></span>)}
         {!d.logos.length && <span className="box"><em>{d.client || 'Client'}</em></span>}

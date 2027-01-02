@@ -11,6 +11,8 @@ import { Delta, downloadCsv, HBars, inr, inrShort, Seg } from './charts'
 import { addClient, BILLING, billingMissing, blankClient, clientKey, listClients, saveClient, type Client, type ClientFields } from './clientData'
 import { listLeads, OPEN_STAGES, SOURCES, type Lead } from './leadData'
 import { iso, now, toast } from './lib'
+import { listBills, NotSetUp as NoInvoices, type Bill } from './billData'
+import { withInvoices } from './invoiceIncome'
 import { advice, fixed } from './moneyAdvice'
 import { AddSheet, AdvanceSheet, ClientSheet, DownloadSheet, EntrySheet, PaySheet, PersonSheet } from './MoneyForms'
 import type { BizSub } from './nav'
@@ -26,7 +28,8 @@ type Show = 'all' | 'in' | 'out' | 'left'
 type Open =
   | { t: 'add'; kind: Entry['kind']; clientId?: number; personId?: number } | { t: 'entry' | 'pay'; id: number } | { t: 'advance'; id: number | null }
   | { t: 'person'; id: number | null; start: PersonFields; role: string } | { t: 'download' } | { t: 'client'; id: number | null } | null
-interface Data { people: Person[]; entries: Entry[]; clients: Client[] }
+/** entries: what is shown, with the invoices in it. saved: the rows as they are in the database. */
+interface Data { people: Person[]; entries: Entry[]; saved: Entry[]; clients: Client[] }
 
 const SUBS: Array<[BizSub, string]> = [['home', 'Overview'], ['money', 'In & out'], ['people', 'Salaries & clients']]
 const KINDS: Array<[Kind, string]> = [['month', 'Month'], ['3', '3M'], ['6', '6M'], ['9', '9M'], ['12', '12M'], ['year', 'Year']]
@@ -39,14 +42,17 @@ const signed = (n: number, f = inr) => (n < 0 ? '−' : '') + f(Math.abs(n))
 const guess = (role: string) => (/intern/i.test(role) ? 'Full-time intern' : 'Full-time')
 
 /** Everything, with this month brought up to date with today's salaries, fees and repeating bills. */
-async function load(): Promise<Data> {
-  const [people, first, clients] = await Promise.all([listPeople(), listEntries(), listClients()])
+async function load(): Promise<Data & { noBills: boolean }> {
+  let noBills = false
+  const [people, first, clients, bills] = await Promise.all([listPeople(), listEntries(), listClients(),
+    listBills().catch((e): Bill[] => { noBills = !(e instanceof NoInvoices); return [] })])
+  const all = (saved: Entry[]) => ({ people, saved, entries: withInvoices(saved, bills, clients), clients, noBills })
   const p = plan(NOW, first, people, clients)
-  if (!p.add.length && !p.change.length && !p.drop.length) return { people, entries: first, clients }
+  if (!p.add.length && !p.change.length && !p.drop.length) return all(first)
   await addEntries(p.add)
   for (const c of p.change) await saveEntry(c.id, c.f)
   for (const id of p.drop) await removeRow('money_entries', id)
-  return { people, entries: await listEntries(), clients }
+  return all(await listEntries())
 }
 
 /** What the client's newest proposal adds up to. */
@@ -60,7 +66,7 @@ function offerOf(d: ProposalData, billing: 'monthly' | 'one-time'): number | nul
 export default function Money() {
   const { ui, set, members } = useStore()
   const sub = ui.bizSub
-  const [data, setData] = useState<Data | null>(null)
+  const [data, setData] = useState<(Data & { noBills: boolean }) | null>(null)
   const [props, setProps] = useState<Proposal[]>([])
   const [leads, setLeads] = useState<Lead[]>([])
   const [err, setErr] = useState('')
@@ -90,7 +96,7 @@ export default function Money() {
   )
   if (err) return <>{tabs}<p className="panel" role="alert">{err}</p></>
   if (!data) return <>{tabs}<p className="note">Loading your numbers…</p></>
-  const { people, entries, clients } = data
+  const { people, entries, saved, clients } = data
 
   // The same months on Overview, In & out and in the downloads.
   const end = entries.reduce((m, e) => (e.month > m ? e.month : m), NOW)
@@ -121,6 +127,7 @@ export default function Money() {
   }
   /** Payments are added to what the database holds now, not to what this screen loaded earlier. */
   async function pay(e: Entry, p: Payment) {
+    if (e.bill) throw new Error('This is on an invoice. Add the payment there (Proposals & invoices) and it shows here by itself.')
     const live = await listEntries(), cur = live.find((x) => x.id === e.id)
     if (!cur) { await fresh(); throw new Error('This amount was removed on another device.') }
     const client = clients.find((c) => 'client:' + c.id === cur.source_key), person = people.find((x) => 'pay:' + x.id === cur.source_key)
@@ -146,6 +153,9 @@ export default function Money() {
   const offer = (c: Client, b: 'monthly' | 'one-time') => { const p = props.find((x) => clientKey(x.client) === clientKey(c.name)); return p ? offerOf(p.data, b) : null }
   const openPerson = (id: number | null, start: PersonFields, role = '') => setOpen({ t: 'person', id, start, role })
 
+  const toBill = (id: number) => { set({ tab: 'proposals', propId: null, inv: String(id) }, true); window.scrollTo(0, 0) }
+  /** A row that comes from an invoice opens the invoice. */
+  const openRow = (t: 'entry' | 'pay', id: number) => { const e = entries.find((x) => x.id === id); if (e?.bill) toBill(e.bill); else setOpen({ t, id }) }
   const it = open && (open.t === 'entry' || open.t === 'pay') ? entries.find((e) => e.id === open.id) : undefined
   const theClient = open?.t === 'client' ? clients.find((c) => c.id === open.id) || null : null
   const close = () => setOpen(null)
@@ -158,12 +168,12 @@ export default function Money() {
       }} />
     : open.t === 'advance' ? <AdvanceSheet start={people.find((p) => p.id === open.id) || null} people={people} entries={entries} month={NOW} onClose={close}
       onSave={async (p, m, x, parts) => { await putEntries(spread(await listEntries(), { person: p }, m, x, parts)); await fresh(); toast('Advance saved.') }} />
-    : open.t === 'person' ? <PersonSheet key={open.id} id={open.id} start={open.start} role={open.role} entries={entries} onClose={close} onPick={(e) => setOpen({ t: 'entry', id: e.id })}
+    : open.t === 'person' ? <PersonSheet key={open.id} id={open.id} start={open.start} role={open.role} entries={entries} onClose={close} onPick={(e) => openRow('entry', e.id)}
       onAdvance={() => setOpen({ t: 'advance', id: open.id })} onJob={() => setOpen({ t: 'add', kind: 'expense', personId: open.id! })}
       onSave={async (f) => { await savePerson(open.id, f); await fresh(); toast('Saved.') }}
       onDelete={open.id === null ? undefined : async () => { await removeRow('salary_people', open.id!); await fresh(); toast('Removed. Past months are unchanged.') }} />
     : open.t === 'client' ? <ClientSheet key={open.id} c={theClient} start={theClient ? (({ id: _i, updated_at: _u, hidden: _h, ...f }) => f as ClientFields)(theClient) : { ...blankClient(), start_date: NOW }} // eslint-disable-line @typescript-eslint/no-unused-vars
-      entries={entries} offer={theClient && offer(theClient, 'monthly')} onClose={close} onPick={(e) => setOpen({ t: 'entry', id: e.id })}
+      entries={entries} offer={theClient && offer(theClient, 'monthly')} onClose={close} onPick={(e) => openRow('entry', e.id)}
       onWork={() => setOpen({ t: 'add', kind: 'income', clientId: theClient!.id })} onOpen={() => { set({ tab: 'clientList', cliId: theClient!.id }, true); window.scrollTo(0, 0) }}
       onSave={async (f) => { if (theClient) await saveClient(theClient.id, f); else await addClient(f); await fresh(); toast('Saved.') }} />
     : open.t === 'download' ? <DownloadSheet entries={entries} clients={clients} month={at} now={NOW} onClose={close} />
@@ -176,11 +186,12 @@ export default function Money() {
     <>
       {tabs}
       {billingMissing() && <p className="panel mny-gap">Client types are not saved yet: run supabase/44_money_in_one_place.sql.</p>}
+      {data.noBills && <p className="panel mny-gap" role="alert">Your invoices could not be loaded, so their payments are missing here. Reload the page to try again.</p>}
       {sub === 'home' && <>{period}<Home {...data} leads={leads} members={members} months={months} name={name} kind={kind} end={end} go={go} pickMonth={(m) => { setKind('month'); setAt(m) }}
-        fillPast={(m) => act(() => addEntries(missing(m, entries, people, clients)), 'Added to ' + monthLabel(m) + '.')} adders={adders} /></>}
+        fillPast={(m) => act(() => addEntries(missing(m, saved, people, clients)), 'Added to ' + monthLabel(m) + '.')} adders={adders} /></>}
       {sub === 'money' && <>{period}{adders}
-        <InOut entries={entries} clients={clients} months={months} name={name} show={show} setShow={setShow} busy={busy} onOpen={(id) => setOpen({ t: 'entry', id })} onPay={(id) => setOpen({ t: 'pay', id })} payAll={payAll} onAdvance={() => setOpen({ t: 'advance', id: null })}
-          gap={kind === 'month' && at < NOW ? missing(at, entries, people, clients) : []} fill={(rows) => act(() => addEntries(rows), 'Added to ' + monthLabel(at) + '.')} /></>}
+        <InOut entries={entries} clients={clients} months={months} name={name} show={show} setShow={setShow} busy={busy} onOpen={(id) => openRow('entry', id)} onPay={(id) => openRow('pay', id)} payAll={payAll} onAdvance={() => setOpen({ t: 'advance', id: null })}
+          gap={kind === 'month' && at < NOW ? missing(at, saved, people, clients).filter((r) => !entries.some((e) => e.bill && e.month === at && e.source_key && e.source_key === r.source_key)) : []} fill={(rows) => act(() => addEntries(rows), 'Added to ' + monthLabel(at) + '.')} /></>}
       {sub === 'people' && <People {...data} members={members} onPerson={openPerson} onClient={(id) => setOpen({ t: 'client', id })} onAdvance={() => setOpen({ t: 'advance', id: null })} />}
       {sub !== 'people' && <div className="mny-dl"><button type="button" disabled={!entries.length} onClick={() => setOpen({ t: 'download' })}>↓ Download PDF or CSV</button></div>}
       {sheet}
@@ -190,7 +201,7 @@ export default function Money() {
 
 // ---------------------------------------------------------------- Overview
 
-function Home({ people, entries, clients, leads, members, months, name, kind, end, go, pickMonth, fillPast, adders }: Data & {
+function Home({ people, entries, saved, clients, leads, members, months, name, kind, end, go, pickMonth, fillPast, adders }: Data & {
   leads: Lead[]; members: Profile[]; months: string[]; name: string; kind: Kind; end: string; go: (s: BizSub, x?: Show) => void; pickMonth: (m: string) => void; fillPast: (m: string) => void; adders: React.ReactNode
 }) {
   const { set } = useStore()
@@ -207,7 +218,7 @@ function Home({ people, entries, clients, leads, members, months, name, kind, en
   const set1 = new Set(people.filter((p) => p.monthly_pay || p.kind === 'Freelancer' || !p.active).map((p) => p.profile_id))
   const noPay = members.filter((m) => m.status === 'approved' && !m.is_owner && !set1.has(m.id)).length
   const prev = addMonths(NOW, -1)
-  const gap = entries.some((e) => e.month === prev) ? missing(prev, entries, people, clients) : []
+  const gap = entries.some((e) => e.month === prev) ? missing(prev, saved, people, clients).filter((r) => !entries.some((e) => e.bill && e.month === prev && e.source_key && e.source_key === r.source_key)) : []
   const toOpen = () => { pickMonth(NOW); go('money', 'left') }
   const todo: Array<[string, string, string, () => void]> = []
   if (owed.length) todo.push(['Collect ' + inr(sumLeft(owed)), owed.length + (owed.length === 1 ? ' payment' : ' payments') + ' to come in' + (late ? ' · ' + inr(late) + ' is from earlier months' : ''), 'See who', toOpen])
@@ -228,6 +239,7 @@ function Home({ people, entries, clients, leads, members, months, name, kind, en
 
   return (
     <>
+      {adders}
       <section className={'panel mny-hero' + (t.profit < 0 ? ' loss' : '')}>
         <div className="mny-top"><small>{t.profit < 0 ? 'Loss' : 'Profit'}</small>{hadBefore && was.profit > 0 && <Delta cur={t.profit} prev={was.profit} />}</div>
         <div className="mny-big num">{inr(Math.abs(t.profit))}</div>
@@ -236,7 +248,6 @@ function Home({ people, entries, clients, leads, members, months, name, kind, en
         <button type="button" className="mny-line out" onClick={() => go('money', 'out')}><span>Expenses</span><b className="num">{inr(t.expense)}</b><i><u style={{ width: part(t.expense - t.toPay, t.expense) }} /></i><small>{!t.expense ? 'Nothing yet' : t.toPay ? inr(t.expense - t.toPay) + ' paid · ' + inr(t.toPay) + ' to pay' : 'All paid'}</small></button>
         <p className="mny-cash"><span>Cash in hand from {kind === 'month' ? 'this month' : 'this period'}<small>{inr(c.in)} came in, {inr(c.out)} went out. Counts advances and late payments on the day they moved.</small></span><b className="num">{signed(c.in - c.out)}</b></p>
       </section>
-      {adders}
 
       <div className="sal-grid">
         {todo.length > 0 && <section className="panel"><h2>To do now</h2>{todo.map(([a, b, go1, fn]) => <div key={a} className="mny-todo"><div><b>{a}</b><small>{b}</small></div><button type="button" onClick={fn}>{go1}</button></div>)}</section>}
@@ -298,7 +309,7 @@ function InOut({ entries, clients, months, name, show, setShow, busy, onOpen, on
     return (
       <div key={e.id} className={'sal-row' + (skipped(e) ? ' off' : '')}>
         <button type="button" className="sal-main" onClick={() => onOpen(e.id)}>
-          <span><b>{e.label}</b><small>{[many ? monthLabel(e.month, true) : '', !inc && e.client_id ? 'for ' + (clients.find((c) => c.id === e.client_id)?.name || 'a client') : '', catName(e.category) === e.label ? '' : catName(e.category), e.repeats ? 'every month' : '', paid && left ? inr(paid) + (inc ? ' received' : ' paid') + (adv ? adv === paid ? ' as advance' : ', some as advance' : '') : ''].filter(Boolean).join(' · ')}</small></span>
+          <span><b>{e.label}</b><small>{[many ? monthLabel(e.month, true) : '', !inc && e.client_id ? 'for ' + (clients.find((c) => c.id === e.client_id)?.name || 'a client') : '', catName(e.category) === e.label ? '' : catName(e.category), e.repeats ? 'every month' : '', e.bill ? 'from invoice, without GST' : '', paid && left ? inr(paid) + (inc ? ' received' : ' paid') + (adv ? adv === paid ? ' as advance' : ', some as advance' : '') : ''].filter(Boolean).join(' · ')}</small></span>
           <span className="num">{inr(show === 'left' ? left : e.amount)}</span>
         </button>
         {skipped(e) ? <span className="sal-paid off">Left out</span>

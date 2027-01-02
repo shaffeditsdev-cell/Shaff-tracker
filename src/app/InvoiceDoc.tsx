@@ -47,17 +47,20 @@ function plan(p: Paper): { tight: boolean; pages: Line[][] } {
   return { tight: true, pages }
 }
 
-export function invoicePages(p: Paper, co: Company): ReactNode[] {
-  const { tight, pages } = plan(p)
+/** The name in the footer when none was typed. */
+export const footName = (final: boolean, d: Pick<BillData, 'tax'>) => (!final ? 'Pro forma invoice' : d.tax === 'none' ? 'Invoice' : 'Tax invoice')
+
+export function invoicePages(p: Paper, company: Company): ReactNode[] {
+  const { tight, pages } = plan(p), co = { ...company, ...p.data.brand }
   return pages.map((lines, i) => <Page key={i} p={p} co={co} lines={lines} tight={tight} at={i} of={pages.length} />)
 }
 
-/** The same top and base as the official letters (frame() in docs/engine.ts), with the details set under Documents > Settings. */
+/** The same top and base as the official letters (frame() in docs/engine.ts), with the details set under Documents > Settings or on the invoice itself. */
 function Letterhead({ co }: { co: Company }) {
   const rows: Array<[string, string]> = [['Email', co.email], ['Website', co.website], ['Phone / WhatsApp', co.phone], ['Address', co.addr1], ['', co.addr2]]
   return (
     <header className="ivc-lh" style={{ background: co.headBg, color: co.headText }}>
-      <div><img src={co.logo || LOGO} alt={co.name} />{co.tagline.trim() && <span style={{ color: co.headTag }}>{co.tagline}</span>}</div>
+      <div><img src={co.logo || LOGO} alt={co.name} style={{ height: 41 * Math.min(1.5, Math.max(0.5, (Number(co.logoSize) || 100) / 100)) }} />{co.tagline.trim() && <span style={{ color: co.headTag }}>{co.tagline}</span>}</div>
       <div>{rows.filter(([, v]) => v).map(([k, v]) => <p key={k}>{k && <b style={{ color: co.headLabel }}>{k}</b>}{v}</p>)}</div>
       <i style={{ background: co.bar1 }} /><i style={{ background: co.bar2 }} />
     </header>
@@ -119,7 +122,7 @@ function Page({ p, co, lines, tight, at, of }: { p: Paper; co: Company; lines: L
         {last && d.payTo && <div className="ivc-pay"><b>Pay to</b><p className="pre">{d.payTo}</p></div>}
         {last && !p.final && <p className="ivc-note">{PF_NOTE}</p>}
       </div>
-      <LetterFoot co={co} name={!p.final ? 'Pro forma invoice' : d.tax === 'none' ? 'Invoice' : 'Tax invoice'} at={at} of={of} />
+      <LetterFoot co={co} name={d.foot?.trim() || footName(p.final, d)} at={at} of={of} />
     </section>
   )
 }
