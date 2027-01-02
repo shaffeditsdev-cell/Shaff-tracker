@@ -150,8 +150,9 @@ export function servicesOf(d: ProposalData): Service[] {
     options: [{ name: on.map((x) => x.name.trim()).join(', '), price: on.every((x) => x.price !== null) ? on.reduce((n, x) => n + (x.price || 0), 0) : null }],
   })
   d.own.filter((s) => s.show).forEach((s) => out.push({ key: 's:' + s.id, name: s.heading || 'Service', monthly: s.billing !== 'one-time', options: s.plans.map((p, i) => ({ name: p.name || 'Option ' + (i + 1), price: p.price })), picked: s.selected }))
-  // Price tables on custom pages: nothing says the client took them, so they start unticked.
-  d.custom.filter((c) => c.show).forEach((c) => c.blocks.filter((b) => b.type === 'table').forEach((b) => (b.rows || []).filter((r) => r.name.trim() && r.price !== null).forEach((r, i) =>
+  // Price tables built out of blocks: nothing says the client took them, so they start unticked.
+  const pages = [...d.own.filter((s) => s.show && s.page).map((s) => ({ title: s.heading, blocks: s.page!.blocks })), ...d.custom.filter((c) => c.show)]
+  pages.forEach((c) => c.blocks.filter((b) => b.type === 'table').forEach((b) => (b.rows || []).filter((r) => r.name.trim() && r.price !== null).forEach((r, i) =>
     out.push({ key: 'x:' + b.id + ':' + i, name: r.name.trim(), monthly: false, options: [{ name: r.sub.trim() || c.title || 'Add', price: r.price }], picked: -1 }))))
   return out
 }

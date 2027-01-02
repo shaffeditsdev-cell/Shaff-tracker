@@ -33,12 +33,20 @@ export const withBilling = <T extends { label: string; notes: Item[]; billing?: 
   notes: b.notes.map((x) => (/^(Monthly plan|One-time project)$/.test(x.text.trim()) ? { ...x, text: billing === 'monthly' ? 'Monthly plan' : 'One-time project' } : x)),
 })
 /** A service added by hand (Photoshoot, Video shoot…): its own options page, and its own Scope and Process page. */
-export interface OwnService extends PlanBlock { id: string; show: boolean; scope: ScopePage; process: ProcessPage }
+export interface OwnService extends PlanBlock { id: string; show: boolean; scope: ScopePage; process: ProcessPage; /** How its page is built; left out = the usual page after Branding. */ page?: OwnPage }
+/** The same choices as a custom page, and whether the options with their prices are on it. */
+export interface OwnPage extends Omit<CustomPage, 'id' | 'show' | 'title' | 'intro'> { table: boolean }
+export const ownPage = (s: Pick<OwnService, 'page'>, i: number): OwnPage => ({ after: 'brand', bg: i % 2 ? 'white' : 'lime', head: true, titleSize: 'big', dot: true, blocks: [], table: true, ...s.page })
+/** The same, in a proposal: services that are shown alternate between lime and white until a background is chosen. */
+export const ownPageIn = (d: Pick<ProposalData, 'own'>, s: OwnService): OwnPage => ownPage(s, Math.max(0, d.own.filter((x) => x.show).findIndex((x) => x.id === s.id)))
+/** A copy that can stand next to the first one. */
+export const copyService = (s: OwnService): OwnService => { const c = structuredClone(s); return { ...c, id: uid(), show: true, ...(c.page ? { page: { ...c.page, blocks: c.page.blocks.map((b) => ({ ...b, id: uid() })) } } : {}) } }
+export const OWN_INTRO = 'Planned, produced and delivered by one team.'
 export const OWN_IDEAS = ['Photoshoot', 'Video shoot', 'Event coverage', 'Influencer marketing']
-export function newService(name: string, billing: Billing): OwnService {
+export function newService(name: string, billing: Billing, intro = '', page?: OwnPage): OwnService {
   const low = name.toLowerCase(), header = name + ' proposal'
   return {
-    id: uid(), show: true, label: name + ' · ' + billing, heading: name, intro: 'Planned, produced and delivered by one team.', billing,
+    id: uid(), show: true, label: name + ' · ' + billing, heading: name, intro, billing, ...(page ? { page } : {}),
     plans: [{ name: 'Option 1', price: null, items: ['What is included'], foot: '' }], recommended: -1, selected: 0,
     notes: [{ title: 'Timeline', text: billing === 'monthly' ? 'Monthly plan' : 'One-time project' }],
     scope: { header, lead: name + ', taken care of.', text: 'Everything below is part of it.', items: items([

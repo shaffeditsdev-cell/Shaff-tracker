@@ -385,3 +385,9 @@ main.wide { max-width: 1640px; }
 .pp-ideas button { padding: 7px 11px; border: 1px solid #c9ccd6; border-radius: 99px; background: #fff; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
 .pp-ideas button:hover, .pp-ideas button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); }
 .btn.ghost.pp-svc-del { justify-self: start; padding: 8px 12px; font-size: 13px; color: var(--bad); border-color: #c9ccd6; }
+
+/* A service page with blocks under its options. */
+.pg-plans.short { flex: none; margin-top: 30px; } .pg-plans.short .pg-plans-b { flex: none; }
+.pg-plans.short .pg-plan { padding-bottom: 16px; }
+.pg-plans.short + .pg-notes { margin-bottom: 0; }
+.pg.black.custom .pg-plans { border-color: #333; }

@@ -13,10 +13,10 @@ import { nextCode, pdfName } from './docCode'
 import { toast } from './lib'
 import { PAGE_H, PAGE_W, pagesPdf } from './pagePdf'
 import {
-  brandTotal, createProposal, DEFAULT_LOOK, deleteProposal, listProposals, logoFromFile, money, newService, OWN_IDEAS, PAGE_MODES, PAGES, periodDate, saveProposal, servicePages, SERVICES, withBilling, storageMode, taglineFor, taglineIsAuto, template, unifiedPages, autoTagline,
+  brandTotal, createProposal, DEFAULT_LOOK, deleteProposal, listProposals, logoFromFile, money, copyService, newService, OWN_IDEAS, OWN_INTRO, ownPage, ownPageIn, PAGE_MODES, PAGES, periodDate, saveProposal, servicePages, SERVICES, withBilling, storageMode, taglineFor, taglineIsAuto, template, unifiedPages, autoTagline,
   autoStrategyIntro, autoStrategyTitle, autoCoreText, autoCoreWord, coreTextFor, coreTextIsAuto, coreWordFor, coreWordIsAuto, pillarsAreAuto, pillarsFor, strategyIntroFor, strategyIntroIsAuto, strategyTitleFor, strategyTitleIsAuto,
   newBlock, newCustomPage, uid, WORDS,
-  type Bg, type Billing, type OwnService, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ProposalLook, type ScopePage, type ServiceKey, type Words,
+  type Bg, type Billing, type OwnPage, type OwnService, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ProposalLook, type ScopePage, type ServiceKey, type Words,
 } from './proposalData'
 import { useStore } from './store'
 import ClientLogo from './ClientLogo'
@@ -405,13 +405,13 @@ function Items({ value, onChange, what, max = 12, titleLabel = 'Title', textLabe
   )
 }
 
-function Plans({ b, onChange }: { b: PlanBlock; onChange: (b: PlanBlock) => void }) {
+function Plans<T extends PlanBlock>({ b, onChange, bare }: { b: T; onChange: (b: T) => void; /** The title and the line under it are edited elsewhere. */ bare?: boolean }) {
   const set = (patch: Partial<PlanBlock>) => onChange({ ...b, ...patch })
   const setPlan = (i: number, patch: Partial<Plan>) => set({ plans: b.plans.map((x, j) => (j === i ? { ...x, ...patch } : x)) })
   return (
     <>
-      <F label="Page title" value={b.heading} onChange={(v) => set({ heading: v })} />
-      <F label="Line under the title" value={b.intro} onChange={(v) => set({ intro: v })} />
+      {!bare && <><F label="Page title" value={b.heading} onChange={(v) => set({ heading: v })} />
+      <F label="Line under the title" value={b.intro} onChange={(v) => set({ intro: v })} /></>}
       <F label="Table label" value={b.label} onChange={(v) => set({ label: v })} />
       <div className="pp-two">
         <label className="pp-f"><span>Recommended</span>
@@ -593,7 +593,7 @@ function Side({ d, up, jump, codes, used, people, custom, setCustom }: { d: Prop
   const sp = { d, up, jump }
   const unified = unifiedPages(d)
   const setOwn = (id: string, patch: Partial<OwnService>) => up({ own: d.own.map((s) => (s.id === id ? { ...s, ...patch } : s)) })
-  const addSvc = <AddService used={used} have={d.own} onAdd={(s) => { up({ own: [...d.own, s] }); setTimeout(() => jump('s:' + s.id), 80) }} />
+  const addSvc = <AddService d={d} used={used} have={d.own} onAdd={(s) => { up({ own: [...d.own, s] }); setTimeout(() => jump('s:' + s.id), 80) }} />
   const list = (a: string[], i: number, v: string) => a.map((x, j) => (j === i ? v : x))
   return (
     <aside className="pp-side" aria-label="Customise the proposal">
@@ -751,7 +751,7 @@ function Side({ d, up, jump, codes, used, people, custom, setCustom }: { d: Prop
         <Sec k="brand" title="Branding" {...sp}>
           <Brand b={d.brand} onChange={(b) => up({ brand: b })} />
         </Sec>
-        {d.own.map((s) => (
+        {d.own.map((s, i) => (
           <details key={s.id} className={'pp-sec' + (s.show ? '' : ' off')} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) jump('s:' + s.id) }}>
             <summary><span>{s.heading || 'New service'}</span>
               <BillingPick name={s.heading} value={s.billing} onChange={(b) => setOwn(s.id, withBilling(s, b))} />
@@ -759,9 +759,15 @@ function Side({ d, up, jump, codes, used, people, custom, setCustom }: { d: Prop
                 <input type="checkbox" checked={s.show} onChange={(e) => setOwn(s.id, { show: e.target.checked })} /><span>{s.show ? 'Shown' : 'Hidden'}</span>
               </label></summary>
             <div className="pp-sec-b">
-              <Plans b={s} onChange={(b) => setOwn(s.id, b)} />
+              <PageFields d={d} c={{ ...ownPageIn(d, s), title: s.heading, intro: s.intro }} titleLabel="Name, and title of the page"
+                set={({ title, intro, ...page }) => setOwn(s.id, { ...(title !== undefined ? { heading: title } : {}), ...(intro !== undefined ? { intro } : {}), ...(Object.keys(page).length ? { page: { ...ownPageIn(d, s), ...page } } : {}) })} moved={() => jump('s:' + s.id)} />
+              <p className="pp-h">Options and prices</p>
+              <label className="pp-tick"><input type="checkbox" checked={ownPageIn(d, s).table} onChange={(e) => setOwn(s.id, { page: { ...ownPageIn(d, s), table: e.target.checked } })} /><span>Show them on this page</span></label>
+              <p className="pp-note">The client's pick counts on the Investment page and the invoice either way.</p>
+              <Plans bare b={s} onChange={(b) => setOwn(s.id, b)} />
               <p className="pp-note">Its Scope and Process pages are under Scope and Process above.</p>
-              <button type="button" className="btn ghost pp-svc-del" onClick={() => { if (confirm('Delete ' + (s.heading || 'this service') + ' from this proposal?')) up({ own: d.own.filter((x) => x.id !== s.id) }) }}>Delete this service</button>
+              <div className="pp-cacts"><button type="button" className="btn ghost" onClick={() => { const c = { ...copyService(s), heading: s.heading + ' (copy)' }; const l = d.own.slice(); l.splice(i + 1, 0, c); up({ own: l }) }}>Duplicate service</button>
+              <button type="button" className="btn ghost pp-svc-del" onClick={() => { if (confirm('Delete ' + (s.heading || 'this service') + ' from this proposal?')) up({ own: d.own.filter((x) => x.id !== s.id) }) }}>Delete this service</button></div>
             </div>
           </details>
         ))}
@@ -801,21 +807,28 @@ function Side({ d, up, jump, codes, used, people, custom, setCustom }: { d: Prop
 // ---------------------------------------------------------------- preview + pages
 
 /** Add a service that is not in the list. One used on another proposal comes with its options, prices and pages. */
-function AddService({ used, have, onAdd }: { used: OwnService[]; have: OwnService[]; onAdd: (s: OwnService) => void }) {
+function AddService({ d, used, have, onAdd }: { d: ProposalData; used: OwnService[]; have: OwnService[]; onAdd: (s: OwnService) => void }) {
   const [open, setOpen] = useState(false), [name, setName] = useState(''), [billing, setBilling] = useState<Billing>('one-time')
+  const [intro, setIntro] = useState(OWN_INTRO), [page, setPage] = useState<OwnPage>(() => ownPage({}, have.filter((x) => x.show).length))
   const key = (s: string) => s.trim().toLowerCase(), has = (s: string) => have.some((x) => key(x.heading) === key(s))
   const before = used.filter((s, i) => s.heading.trim() && !has(s.heading) && used.findIndex((x) => key(x.heading) === key(s.heading)) === i).slice(0, 8)
   const ideas = OWN_IDEAS.filter((x) => !has(x) && !before.some((s) => key(s.heading) === key(x)))
-  const done = (s: OwnService) => { onAdd(s); setOpen(false); setName(''); setBilling('one-time') }
-  const add = () => { if (!name.trim()) return; if (has(name)) { toast(name.trim() + ' is already in this proposal.'); return } done(newService(name.trim(), billing)) }
-  if (!open) return <button type="button" className="pp-add" onClick={() => setOpen(true)}>+ Add a service</button>
+  const close = () => { setOpen(false); setName(''); setBilling('one-time'); setIntro(OWN_INTRO) }
+  const done = (s: OwnService) => { onAdd(s); close() }
+  const start = () => { setPage(ownPage({}, have.filter((x) => x.show).length)); setOpen(true) }
+  const cancel = () => { if (!page.blocks.length || confirm('Leave without adding this service?')) close() }
+  const add = () => { if (!name.trim()) return; if (has(name)) { toast(name.trim() + ' is already in this proposal.'); return } done(newService(name.trim(), billing, intro, page)) }
+  if (!open) return <button type="button" className="pp-add" onClick={start}>+ Add a service</button>
   return (
     <div className="pp-item pp-addsvc" role="group" aria-label="Add a service">
-      {!!before.length && <><p className="pp-h">Used before, with its prices</p><div className="pp-ideas">{before.map((s) => <button key={s.id} type="button" onClick={() => done({ ...structuredClone(s), id: uid(), show: true })}>{s.heading}</button>)}</div></>}
-      <label className="pp-f"><span>Name of the new service</span><input autoFocus value={name} maxLength={80} placeholder="e.g. Photoshoot" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } if (e.key === 'Escape') setOpen(false) }} /></label>
+      {!!before.length && <><p className="pp-h">Used before, with its prices</p><div className="pp-ideas">{before.map((s) => <button key={s.id} type="button" onClick={() => done(copyService(s))}>{s.heading}</button>)}</div></>}
+      <label className="pp-f"><span>Name of the new service</span><input autoFocus value={name} maxLength={80} placeholder="e.g. Photoshoot" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } if (e.key === 'Escape') cancel() }} /></label>
       <div className="pp-ideas">{ideas.map((x) => <button key={x} type="button" aria-pressed={name === x} onClick={() => setName(x)}>{x}</button>)}</div>
       <label className="pp-f"><span>How it is charged</span><select value={billing} onChange={(e) => setBilling(e.target.value as Billing)}><option value="monthly">Monthly</option><option value="one-time">One-time</option></select></label>
-      <div className="pp-cacts"><button type="button" className="btn" disabled={!name.trim()} onClick={add}>Add service</button><button type="button" className="btn ghost" onClick={() => setOpen(false)}>Cancel</button></div>
+      <p className="pp-h">Its page</p>
+      <PageFields d={d} c={{ ...page, title: name, intro }} set={({ intro: v, title: _t, ...x }) => { if (v !== undefined) setIntro(v); setPage((o) => ({ ...o, ...x })) }} />
+      <p className="pp-note">Once added, its page shows in the preview, and you can change all of this there along with its prices, what is included, Scope and Process.</p>
+      <div className="pp-cacts"><button type="button" className="btn" disabled={!name.trim()} onClick={add}>Add service</button><button type="button" className="btn ghost" onClick={cancel}>Cancel</button></div>
     </div>
   )
 }
@@ -825,8 +838,11 @@ interface Entry { key: string; label: string; node: (n: number) => ReactNode; /*
 /** The pages in order: standard pages that are switched on, with custom pages slotted in after the page they follow. */
 function entries(d: ProposalData): Entry[] {
   const out: Entry[] = []
-  const add = (after: PageKey | 'start') => d.custom.filter((c) => c.show && c.after === after).forEach((c) =>
+  const add = (after: PageKey | 'start') => {
+    d.own.forEach((s) => { const pg = ownPageIn(d, s); if (s.show && pg.after === after) out.push({ key: 's:' + s.id, label: s.heading || 'New service', node: (n) => <OwnPg s={s} pg={pg} d={d} n={n} /> }) })
+    d.custom.filter((c) => c.show && c.after === after).forEach((c) =>
     out.push({ key: 'x:' + c.id, label: c.title || 'Custom page', node: (n) => <CustomPg c={c} d={d} n={n} /> }))
+  }
   add('start')
   for (const [k, label] of PAGES) {
     const uni = unifiedPages(d)
@@ -842,7 +858,6 @@ function entries(d: ProposalData): Entry[] {
         else servicePages(d).forEach((s, i) => out.push({ key: i ? 'process:' + s.key : 'process', label: 'Process · ' + s.name, grp: 'process', node: (n) => <ProcessPg p={s.process} d={d} n={n} /> }))
       }
     } else if (d.show[k]) out.push({ key: k, label, node: (n) => <Page k={k} d={d} n={n} /> })
-    if (k === 'brand') d.own.filter((s) => s.show).forEach((s, i) => out.push({ key: 's:' + s.id, label: s.heading || 'New service', node: (n) => <PlansPage b={s} d={d} n={n} bg={i % 2 ? 'white' : 'lime'} /> }))
     add(k)
   }
   // section numbers: every page counts once, except that all Scope pages share one number, and all Process pages another
@@ -1084,7 +1099,16 @@ function PlansPage({ b, d, n, bg }: { b: PlanBlock; d: ProposalData; n: number; 
       <Head d={d} n={n} />
       <Fit max={132} lines={2} dep={b.heading} className="pg-title">{b.heading}<Dot c="blue" /></Fit>
       <p className="pg-intro">{b.intro}</p>
-      <div className="pg-plans">
+      <PlanTable b={b} />
+    </section>
+  )
+}
+
+/** The options side by side with their prices, and the notes under them. */
+function PlanTable({ b, short }: { b: PlanBlock; /** Only as tall as its text, to leave room for more below. */ short?: boolean }) {
+  return (
+    <>
+      <div className={'pg-plans' + (short ? ' short' : '')}>
         <div className="pg-plans-h"><span>{b.label}</span><span>{b.billing === 'one-time' ? 'One-time' : 'Monthly'}</span></div>
         <div className="pg-plans-b" style={{ gridTemplateColumns: `repeat(${b.plans.length}, 1fr)` }}>
           {b.plans.map((x, i) => (
@@ -1104,7 +1128,7 @@ function PlansPage({ b, d, n, bg }: { b: PlanBlock; d: ProposalData; n: number; 
           {b.notes.map((x, i) => <div key={i}><b>{x.title}</b><span>{x.text}</span></div>)}
         </div>
       )}
-    </section>
+    </>
   )
 }
 
@@ -1176,6 +1200,20 @@ function Invest({ d, n }: { d: ProposalData; n: number }) {
 
 // ---------------------------------------------------------------- custom pages
 
+/** The page of a service added by hand: title, its options, then the blocks. */
+function OwnPg({ s, pg, d, n }: { s: OwnService; pg: OwnPage; d: ProposalData; n: number }) {
+  const dark = pg.bg === 'black' || pg.bg === 'blue'
+  return (
+    <section className={'pg ' + pg.bg + ' custom'}>
+      {pg.head ? <Head d={d} n={n} /> : <div style={{ height: 44 }} />}
+      {s.heading && <Fit max={pg.titleSize === 'big' ? 132 : TSIZE[pg.titleSize]} lines={2} dep={s.heading + pg.titleSize} className="pg-title">{s.heading}{pg.dot && <Dot c={dark ? 'lime' : 'blue'} />}</Fit>}
+      {s.intro && <p className="pg-intro">{s.intro}</p>}
+      {pg.table && <PlanTable b={s} short={pg.blocks.length > 0} />}
+      {(pg.blocks.length > 0 || !pg.table) && <div className="pg-cbody" data-key={'s:' + s.id}>{pg.blocks.map((b) => <BlockView key={b.id} b={b} dark={dark} />)}</div>}
+    </section>
+  )
+}
+
 const TSIZE = { big: 150, medium: 96, small: 60 }
 
 function CustomPg({ c, d, n }: { c: CustomPage; d: ProposalData; n: number }) {
@@ -1225,10 +1263,60 @@ const BLOCKS: Array<[BlockType, string]> = [
 ]
 const BG: Array<[Bg, string]> = [['white', 'White'], ['black', 'Black'], ['lime', 'Lime'], ['blue', 'Blue']]
 
+type PageLook = Pick<CustomPage, 'after' | 'bg' | 'title' | 'titleSize' | 'dot' | 'head' | 'intro' | 'blocks'>
+/** Where a page goes, its look and its content blocks: for custom pages and for services added by hand. */
+function PageFields({ d, c, set, titleLabel, moved }: { d: ProposalData; c: PageLook; set: (patch: Partial<PageLook>) => void; /** Left out = the title is typed elsewhere. */ titleLabel?: string; moved?: () => void }) {
+  return (
+    <>
+      <div className="pp-two">
+        <label className="pp-f"><span>Where it goes</span>
+          <select value={c.after} onChange={(e) => { set({ after: e.target.value as CustomPage['after'] }); if (moved) setTimeout(moved, 80) }}>
+            <option value="start">At the very start</option>
+            {PAGES.map(([k, label]) => <option key={k} value={k}>After {label}{d.show[k] ? '' : ' (hidden)'}</option>)}
+          </select>
+        </label>
+        <label className="pp-f"><span>Background</span>
+          <select value={c.bg} onChange={(e) => set({ bg: e.target.value as Bg })}>{BG.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        </label>
+      </div>
+      {titleLabel && <F label={titleLabel} value={c.title} onChange={(v) => set({ title: v })} />}
+      <div className="pp-two">
+        <label className="pp-f"><span>Title size</span>
+          <select value={c.titleSize} onChange={(e) => set({ titleSize: e.target.value as CustomPage['titleSize'] })}>
+            <option value="big">Big</option><option value="medium">Medium</option><option value="small">Small</option>
+          </select>
+        </label>
+        <div className="pp-checks">
+          <label className="pp-tick"><input type="checkbox" checked={c.dot} onChange={(e) => set({ dot: e.target.checked })} /><span>Dot after title</span></label>
+          <label className="pp-tick"><input type="checkbox" checked={c.head} onChange={(e) => set({ head: e.target.checked })} /><span>Header & section no.</span></label>
+        </div>
+      </div>
+      <F label="Line under the title (optional)" value={c.intro} area onChange={(v) => set({ intro: v })} />
+      <p className="pp-h">Content blocks</p>
+      {c.blocks.map((b, j) => (
+        <div key={b.id} className="pp-item">
+          <div className="pp-item-h">
+            <b>{BLOCKS.find(([t]) => t === b.type)?.[1]}</b>
+            <span>
+              <button type="button" aria-label="Move up" disabled={j === 0} onClick={() => set({ blocks: move(c.blocks, j, j - 1) })}>↑</button>
+              <button type="button" aria-label="Move down" disabled={j === c.blocks.length - 1} onClick={() => set({ blocks: move(c.blocks, j, j + 1) })}>↓</button>
+              <button type="button" aria-label="Remove block" onClick={() => set({ blocks: c.blocks.filter((x) => x.id !== b.id) })}>✕</button>
+            </span>
+          </div>
+          <BlockEdit b={b} set={(patch) => set({ blocks: c.blocks.map((x) => (x.id === b.id ? { ...x, ...patch } : x)) })} />
+        </div>
+      ))}
+      <div className="pp-addblocks">
+        <span>Add a block</span>
+        <div>{BLOCKS.map(([t, l]) => <button key={t} type="button" onClick={() => set({ blocks: [...c.blocks, newBlock(t)] })}>+ {l}</button>)}</div>
+      </div>
+    </>
+  )
+}
+
 function CustomSec({ c, i, d, up, jump }: { c: CustomPage; i: number; d: ProposalData; up: Up; jump: (k: string) => void }) {
   const [delArm, setDelArm] = useState(false)
   const set = (patch: Partial<CustomPage>) => up({ custom: d.custom.map((x) => (x.id === c.id ? { ...x, ...patch } : x)) })
-  const setBlock = (id: string, patch: Partial<Block>) => set({ blocks: c.blocks.map((b) => (b.id === id ? { ...b, ...patch } : b)) })
   const key = 'x:' + c.id
   function remove() {
     if (!delArm) { setDelArm(true); setTimeout(() => setDelArm(false), 4000); return }
@@ -1249,48 +1337,7 @@ function CustomSec({ c, i, d, up, jump }: { c: CustomPage; i: number; d: Proposa
         </label>
       </summary>
       <div className="pp-sec-b">
-        <div className="pp-two">
-          <label className="pp-f"><span>Where it goes</span>
-            <select value={c.after} onChange={(e) => { set({ after: e.target.value as CustomPage['after'] }); setTimeout(() => jump(key), 80) }}>
-              <option value="start">At the very start</option>
-              {PAGES.map(([k, label]) => <option key={k} value={k}>After {label}{d.show[k] ? '' : ' (hidden)'}</option>)}
-            </select>
-          </label>
-          <label className="pp-f"><span>Background</span>
-            <select value={c.bg} onChange={(e) => set({ bg: e.target.value as Bg })}>{BG.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-          </label>
-        </div>
-        <F label="Title (leave empty for none)" value={c.title} onChange={(v) => set({ title: v })} />
-        <div className="pp-two">
-          <label className="pp-f"><span>Title size</span>
-            <select value={c.titleSize} onChange={(e) => set({ titleSize: e.target.value as CustomPage['titleSize'] })}>
-              <option value="big">Big</option><option value="medium">Medium</option><option value="small">Small</option>
-            </select>
-          </label>
-          <div className="pp-checks">
-            <label className="pp-tick"><input type="checkbox" checked={c.dot} onChange={(e) => set({ dot: e.target.checked })} /><span>Dot after title</span></label>
-            <label className="pp-tick"><input type="checkbox" checked={c.head} onChange={(e) => set({ head: e.target.checked })} /><span>Header & section no.</span></label>
-          </div>
-        </div>
-        <F label="Line under the title (optional)" value={c.intro} area onChange={(v) => set({ intro: v })} />
-        <p className="pp-h">Content blocks</p>
-        {c.blocks.map((b, j) => (
-          <div key={b.id} className="pp-item">
-            <div className="pp-item-h">
-              <b>{BLOCKS.find(([t]) => t === b.type)?.[1]}</b>
-              <span>
-                <button type="button" aria-label="Move up" disabled={j === 0} onClick={() => set({ blocks: move(c.blocks, j, j - 1) })}>↑</button>
-                <button type="button" aria-label="Move down" disabled={j === c.blocks.length - 1} onClick={() => set({ blocks: move(c.blocks, j, j + 1) })}>↓</button>
-                <button type="button" aria-label="Remove block" onClick={() => set({ blocks: c.blocks.filter((x) => x.id !== b.id) })}>✕</button>
-              </span>
-            </div>
-            <BlockEdit b={b} set={(patch) => setBlock(b.id, patch)} />
-          </div>
-        ))}
-        <div className="pp-addblocks">
-          <span>Add a block</span>
-          <div>{BLOCKS.map(([t, l]) => <button key={t} type="button" onClick={() => set({ blocks: [...c.blocks, newBlock(t)] })}>+ {l}</button>)}</div>
-        </div>
+        <PageFields d={d} c={c} set={set} titleLabel="Title (leave empty for none)" moved={() => jump(key)} />
         <div className="pp-cacts">
           <button type="button" className="btn ghost" onClick={duplicate}>Duplicate page</button>
           <button type="button" className={'btn ghost pp-del' + (delArm ? ' armed' : '')} onClick={remove}>{delArm ? 'Tap again to delete' : 'Delete page'}</button>
