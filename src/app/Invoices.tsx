@@ -6,8 +6,8 @@ import { DEFAULT_COMPANY, type Company } from '../docs/engine'
 import { SaveToDrive } from './Drive'
 import { pdfName } from './docCode'
 import {
-  askName, askNow, createBill, changesIn, isMonthly, lastDay, lineFor, lineTotal, listBills, makeFinal, nextAsk, NotSetUp, offerOf, paidOf, partsOf, plusMonths, r2, saveBill, servicesOf, TAXES, totals,
-  type Ask, type Bill, type BillData, type Line, type Tax,
+  askName, askNow, carryWords, createBill, gstOf, changesIn, isMonthly, lastDay, lineFor, lineTotal, listBills, makeFinal, nextAsk, NotSetUp, offerOf, paidOf, partsOf, plusMonths, r2, saveBill, servicesOf, TAKEN, TAXES, totals, wordsFor,
+  type Ask, type Bill, type BillData, type Hideable, type InvoiceWords, type Line, type Part, type Payment, type Tax,
 } from './billData'
 import { loadAll, saveSettings } from '../docs/docData'
 import { LookFields, ownLook } from '../docs/LookFields'
@@ -158,8 +158,8 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
     : services.filter((s) => s.picked >= 0 && s.options[s.picked]).map((s) => lineFor(s, s.picked))).map(draft))
   const [date, setDate] = useState((kind === 'edit' && (b!.stage === 'final' ? b!.issued : b!.pf_date)) || iso(0))
   const [d, setD] = useState<BillData>(() => {
-    if (b && kind === 'next') return { ...b.data, foot: undefined, from: plusMonths(b.data.from, b.data.months), months: 1, due: iso(7), ask: b.data.parts.length ? { k: 'part', i: 0 } : { k: 'full' } }
-    if (b) return { ...b.data, foot: kind === 'convert' ? undefined : b.data.foot, due: kind === 'convert' && b.data.due < iso(0) ? iso(7) : b.data.due }
+    if (b && kind === 'next') return { ...b.data, foot: undefined, words: carryWords(b.data.words), from: plusMonths(b.data.from, b.data.months), months: 1, due: iso(7), ask: b.data.parts.length ? { k: 'part', i: 0 } : { k: 'full' } }
+    if (b) return { ...b.data, ...(kind === 'convert' ? { foot: undefined, words: carryWords(b.data.words) } : {}), due: kind === 'convert' && b.data.due < iso(0) ? iso(7) : b.data.due }
     // Filled in from the client's last invoice; payment details and GST from the last one of anybody.
     const same = bills.find((x) => x.client.trim().toLowerCase() === (p?.client || '').trim().toLowerCase()), last = bills[0], parts = partsOf(p!.data)
     return {
@@ -167,6 +167,8 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
       due: iso(7), payTo: bills.find((x) => x.data.payTo.trim())?.data.payTo || '', parts, ask: parts.length && !final ? { k: 'part', i: 0 } : { k: 'full' }, look: p!.data.look,
     }
   })
+  /** The number on the paper; empty = the next one, given on saving. */
+  const [no, setNo] = useState(kind === 'edit' ? numberOf(b!) : '')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const up = (x: Partial<BillData>) => setD((o) => ({ ...o, ...x }))
@@ -188,7 +190,7 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
   const data: BillData = { ...d, seen: p ? offerOf(p.data) : d.seen, lines: lines.map(({ amt, ...l }) => ({ ...l, name: l.name.trim(), text: l.text.trim(), amount: toNum(amt) })) }
   data.ask = nextAsk(data, payments, payments)
   const sums = totals(data), paid = paidOf(payments)
-  const paper: Paper = { final, client: client.trim() || 'Client name', number: kind === 'edit' ? numberOf(b!) : 'Number given on saving', date, pfNumber: kind === 'convert' || kind === 'edit' ? (final && b!.pf_number) || '' : '', data, payments }
+  const paper: Paper = { final, client: client.trim() || 'Client name', number: no.trim() || 'Number given on saving', date, pfNumber: kind === 'convert' || kind === 'edit' ? (final && b!.pf_number) || '' : '', data, payments }
 
   async function forAll() {
     if (!confirm('Use this header, footer, logo and these colours on every invoice and letter?\n\nInvoices already sent also show it when you download them again. Ones with their own design keep it.')) return
@@ -208,13 +210,17 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
     const bad = data.lines.find((l) => !l.name || !l.amount)
     if (bad) return setErr(bad.name ? 'Type the price for ' + bad.name + '.' : 'Every line needs a name.')
     if (!date || !d.due || d.due < date) return setErr('The pay by date must be on or after the invoice date.')
+    if (d.parts.length && (d.parts.some((x) => !(x.pct > 0) || !x.title.trim()) || Math.abs(d.parts.reduce((n, x) => n + x.pct, 0) - 100) > 0.01)) return setErr('The payment split needs a name and a percentage for each part, and must add up to 100%.')
+    const typed = no.trim()
+    if (kind === 'edit' && !typed) return setErr('Type the number.')
+    if (typed && bills.some((x) => x.id !== b?.id && (final ? x.number : x.pf_number)?.toLowerCase() === typed.toLowerCase())) return setErr('T' + TAKEN.slice(1))
     if (isMonthly(data) && !d.from) return setErr('Choose the day the work starts.')
     setBusy(true); setErr('')
     try {
       const name = client.trim()
-      const x = kind === 'convert' ? await makeFinal(b!, name, data, date)
-        : kind === 'edit' ? await saveBill(b!, { client: name, data, ...(final ? { issued: date } : { pf_date: date }) })
-          : await createBill({ proposal_id: p?.id ?? b?.proposal_id ?? null, client: name, stage: final ? 'final' : 'proforma', data }, date)
+      const x = kind === 'convert' ? await makeFinal(b!, name, data, date, typed)
+        : kind === 'edit' ? await saveBill(b!, { client: name, data, ...(final ? { issued: date, number: typed } : { pf_date: date, pf_number: typed }) })
+          : await createBill({ proposal_id: p?.id ?? b?.proposal_id ?? null, client: name, stage: final ? 'final' : 'proforma', data }, date, typed)
       toast(kind === 'edit' ? 'Saved.' : kind === 'convert' ? 'Converted to final invoice ' + x.number + '. The pro forma stays in the list.' : numberOf(x) + ' created.')
       onDone(x)
     } catch (e) { setErr('Not saved: ' + why(e)); setBusy(false) }
@@ -271,12 +277,14 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
           <section className="iv-box">
             <h3>Total</h3>
             <label className="pp-f"><span>GST (added on top of the price)</span><select value={d.tax} onChange={(e) => up({ tax: e.target.value as Tax })}>{TAXES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+            {d.tax !== 'none' && <label className="pp-f"><span>GST percent{d.tax === 'local' && ' (CGST and SGST are half each)'}</span><input type="number" inputMode="decimal" min={0} max={100} step="any" value={gstOf(d)} onChange={(e) => up({ gst: Math.min(100, toNum(e.target.value)) })} /></label>}
             <dl className="iv-sum">
               {data.lines.map((l, i) => <div key={i}><dt>{l.name || 'New line'}</dt><dd>{inr(lineTotal(l, d.months))}</dd></div>)}
-              {d.tax !== 'none' && <div><dt>GST 18%</dt><dd>{inr(sums.tax)}</dd></div>}
+              {d.tax !== 'none' && <div><dt>GST {gstOf(d)}%</dt><dd>{inr(sums.tax)}</dd></div>}
               <div className="big"><dt>Total</dt><dd>{inr(sums.total)}</dd></div>
               {paid > 0 && <><div><dt>Already received</dt><dd>{inr(paid)}</dd></div><div><dt>{paid > sums.total ? 'Received extra' : 'Left to pay'}</dt><dd>{inr(Math.abs(r2(sums.total - paid)))}</dd></div></>}
             </dl>
+            <Split parts={d.parts} total={sums.total} onChange={(parts) => up({ parts, ask: parts.length !== d.parts.length && d.ask.k === 'part' ? (parts.length ? { k: 'part', i: 0 } : { k: 'full' }) : d.ask })} />
             {paid < sums.total && <AskPick d={data} bill={{ payments }} onPick={(ask) => up({ ask })} />}
           </section>
           <section className="iv-box">
@@ -284,11 +292,13 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
             {text('Client name', client, setClient)}
             {text('Client address (optional)', d.address, (v) => up({ address: v }), { area: true, max: 300 })}
             {text('Client GSTIN (optional)', d.gstin, (v) => up({ gstin: v.toUpperCase() }), { max: 15 })}
+            {text(final ? 'Invoice number' : 'Pro forma number', no, setNo, { max: 40, hint: 'Given automatically. Type one to use your own.' })}
             <div className="pp-two">{text('Invoice date', date, setDate, { type: 'date' })}{text('Pay by', d.due, (v) => up({ due: v }), { type: 'date' })}</div>
             {!d.payTo.trim() && paid < sums.total && <p className="iv-err">Add your bank account or UPI ID here. Without it, the PDF does not say where to pay.</p>}
             {text('Payment details', d.payTo, (v) => up({ payTo: v }), { area: true, max: 400, hint: 'Your bank account or UPI ID. Remembered for the next invoice.' })}
             {text('SAC code (optional)', d.sac, (v) => up({ sac: v }), { max: 12 })}
           </section>
+          <Wording final={final} d={d} up={up} />
           <section className="iv-box"><details className="iv-look">
             <summary>Header &amp; footer</summary>
             <div className="iv-stack">
@@ -304,6 +314,60 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
         <Sheets paper={paper} co={co} />
       </div>
     </div>
+  )
+}
+
+/** The payment split: 50% advance, 25%... */
+function Split({ parts, total, onChange }: { parts: Part[]; total: number; onChange: (p: Part[]) => void }) {
+  const sum = r2(parts.reduce((n, x) => n + x.pct, 0))
+  const put = (i: number, x: Partial<Part>) => onChange(parts.map((o, j) => (j === i ? { ...o, ...x } : o)))
+  return (
+    <div className="iv-stack" style={{ gap: 8 }}>
+      <div className="pp-f"><span>Payment split</span></div>
+      {parts.map((x, i) => <div key={i} className="iv-split">
+        <input aria-label={'Name of part ' + (i + 1)} value={x.title} maxLength={40} onChange={(e) => put(i, { title: e.target.value })} />
+        <input aria-label={'Percent of part ' + (i + 1)} type="number" inputMode="decimal" min={0} max={100} step="any" value={x.pct || ''} onChange={(e) => put(i, { pct: toNum(e.target.value) })} /><span>%</span>
+        <button type="button" aria-label={'Remove part ' + (i + 1)} onClick={() => onChange(parts.filter((_, j) => j !== i))}>✕</button>
+      </div>)}
+      {parts.length > 0 && sum !== 100 && <p className="iv-err">It adds up to {sum}%. It must be 100%.</p>}
+      {parts.length < 4 && <button type="button" className="pp-add" onClick={() => onChange([...parts, { title: parts.length ? 'Part ' + (parts.length + 1) : 'Advance', pct: r2(Math.max(0, 100 - sum)) }])}>+ Add a part{total > 0 && !parts.length ? ' (pay in steps)' : ''}</button>}
+    </div>
+  )
+}
+
+const WORD_GROUPS: Array<[string, Array<[keyof InvoiceWords, string]>]> = [
+  ['Top of the page', [['title', 'Title'], ['number', 'Above the number'], ['billedTo', 'Above the client'], ['date', 'Above the date'], ['proforma', 'Above the pro forma number'], ['period', 'Above the work period'], ['gstin', 'Before the client GSTIN']]],
+  ['Table', [['work', 'Heading, left'], ['amount', 'Heading, right'], ['sac', 'Before the SAC code'], ['monthly', 'Monthly work'], ['once', 'One-time work'], ['net', 'Before tax'], ['cgst', 'CGST'], ['sgst', 'SGST'], ['igst', 'IGST'], ['total', 'Total'], ['received', 'Payment received'], ['balance', 'Balance'], ['extra', 'Paid too much']]],
+  ['Payment', [['partPaid', 'Part that is paid'], ['now', 'To pay now'], ['by', 'Before the pay by date'], ['full', 'Fully paid'], ['payTo', 'Payment details']]],
+  ['Header and footer labels', [['email', 'Email'], ['website', 'Website'], ['phone', 'Phone'], ['address', 'Address'], ['page', 'Page']]],
+]
+const PARTS_SHOWN: Array<[Hideable, string]> = [['period', 'Work period'], ['inWords', 'Total in words'], ['parts', 'Payment split boxes'], ['ask', 'To pay now line']]
+const COLOURS: Array<['dark' | 'lime' | 'blue', string]> = [['dark', 'Table heading and payment box'], ['lime', 'Heading text and the part to pay now'], ['blue', 'Total bar, labels and dot']]
+
+/** Every other word on the page, what is shown on it, and its colours. */
+function Wording({ final, d, up }: { final: boolean; d: BillData; up: (x: Partial<BillData>) => void }) {
+  const usual = wordsFor(final), w = { ...usual, ...d.words }
+  const set = (k: keyof InvoiceWords, v: string) => {
+    const n = { ...d.words, [k]: v }
+    if (v === usual[k]) delete n[k]
+    up({ words: Object.keys(n).length ? n : undefined })
+  }
+  const off = d.hide || []
+  return (
+    <section className="iv-box"><details className="iv-look">
+      <summary>Words &amp; colours</summary>
+      <div className="iv-stack">
+        <p className="pp-note">Every word on the page can be changed. Empty a box to leave that word off. Changes are for this invoice only.</p>
+        {d.words && <div className="iv-acts"><button type="button" className="btn ghost" onClick={() => up({ words: undefined })}>Back to the usual words</button></div>}
+        <div className="pp-f"><span>Show on the page</span></div>
+        {PARTS_SHOWN.map(([k, l]) => <label key={k} className="pp-tick"><input type="checkbox" checked={!off.includes(k)} onChange={(e) => up({ hide: e.target.checked ? off.filter((x) => x !== k) : [...off, k] })} /><span>{l}</span></label>)}
+        <label className="pp-f"><span>Note at the bottom</span><textarea rows={3} maxLength={500} value={w.note} placeholder="Terms, thank you, bank holidays…" onChange={(e) => set('note', e.target.value)} /></label>
+        {WORD_GROUPS.map(([title, list]) => <fieldset key={title} className="dz-group"><legend>{title}</legend>
+          {list.map(([k, l]) => <div key={k} className="dz-field"><label htmlFor={'iw-' + k}>{l}</label><input id={'iw-' + k} value={w[k]} maxLength={k === 'title' ? 24 : 40} onChange={(e) => set(k, e.target.value)} /></div>)}</fieldset>)}
+        <fieldset className="dz-group dz-colors"><legend>Colours of the page</legend>
+          {COLOURS.map(([k, l]) => <div key={k} className="dz-color"><input id={'ic-' + k} type="color" value={d.look[k]} onChange={(e) => up({ look: { ...d.look, [k]: e.target.value } })} /><label htmlFor={'ic-' + k}>{l}</label></div>)}</fieldset>
+      </div>
+    </details></section>
   )
 }
 
@@ -376,6 +440,8 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
   const [old, setOld] = useState(false) // looking at the pro forma of a final invoice
   const [busy, setBusy] = useState('')
   const [adding, setAdding] = useState(false)
+  /** The payment being changed, or -1 for a new one. */
+  const [at, setAt] = useState(-1)
   const [amt, setAmt] = useState(''), [on, setOn] = useState(iso(0)), [note, setNote] = useState(''), [err, setErr] = useState('')
   const open = b.status === 'open', final = b.stage === 'final'
   const { total } = totals(b.data), paid = paidOf(b.payments), left = r2(total - paid)
@@ -389,11 +455,13 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
   async function addPayment() {
     const v = toNum(amt)
     if (!v) return setErr('Type the amount you received.')
-    if (v > left) return setErr('Only ' + inr(left) + ' is left. If the price went up, edit the price first.')
+    const others = b.payments.filter((_, j) => j !== at), room = r2(total - paidOf(others))
+    if (v > room && !(at >= 0 && v <= b.payments[at].amount)) return setErr('Only ' + inr(Math.max(0, room)) + ' is left. If the price went up, edit the price first.')
     if (!on) return setErr('Choose the date.')
     setErr('')
-    const payments = [...b.payments, { on, amount: v, note: note.trim() }].sort((x, y) => x.on.localeCompare(y.on))
-    if (await write({ payments, data: { ...b.data, ask: nextAsk(b.data, payments, b.payments) } }, inr(v) + ' received.')) { setAdding(false); setAmt(''); setNote('') }
+    const payments: Payment[] = [...others, { on, amount: v, note: note.trim() }].sort((x, y) => x.on.localeCompare(y.on))
+    const ask = at < 0 ? nextAsk(b.data, payments, b.payments) : b.data.ask.k === 'part' ? nextAsk({ ...b.data, ask: { k: 'part', i: 0 } }, payments, payments) : b.data.ask
+    if (await write({ payments, data: { ...b.data, ask } }, at < 0 ? inr(v) + ' received.' : 'Payment changed.')) { setAdding(false); setAmt(''); setNote('') }
   }
   function removePayment(i: number) {
     if (!confirm('Remove the payment of ' + inr(b.payments[i].amount) + '?')) return
@@ -437,9 +505,9 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
 
           <section className="iv-box">
             <h3>Payments</h3>
-            {b.payments.map((x, i) => <div key={i} className="iv-pay"><b>{inr(x.amount)}</b><span>{day(x.on)}{x.note && ' · ' + x.note}</span>{open && <button type="button" disabled={!!busy} aria-label={'Remove the payment of ' + inr(x.amount)} onClick={() => removePayment(i)}>Remove</button>}</div>)}
+            {b.payments.map((x, i) => <div key={i} className="iv-pay"><b>{inr(x.amount)}</b><span>{day(x.on)}{x.note && ' · ' + x.note}</span>{open && <button type="button" disabled={!!busy} aria-label={'Change the payment of ' + inr(x.amount)} onClick={() => { setAt(i); setAmt(String(x.amount)); setOn(x.on); setNote(x.note); setErr(''); setAdding(true) }}>Edit</button>}{open && <button type="button" disabled={!!busy || adding} aria-label={'Remove the payment of ' + inr(x.amount)} onClick={() => removePayment(i)}>Remove</button>}</div>)}
             {!b.payments.length && <p className="pp-note">Nothing received yet.</p>}
-            {open && left > 0 && !adding && <button type="button" className="btn ghost" onClick={() => { setAdding(true); setAmt(String(askNow(b.data, b.payments))) }}>+ Add a payment</button>}
+            {open && left > 0 && !adding && <button type="button" className="btn ghost" onClick={() => { setAt(-1); setOn(iso(0)); setNote(''); setAdding(true); setAmt(String(askNow(b.data, b.payments))) }}>+ Add a payment</button>}
             {adding && <form className="iv-line" noValidate onSubmit={(e) => { e.preventDefault(); addPayment() }}>
               <div className="pp-two">
                 <label className="pp-f"><span>Amount received (₹)</span><input type="number" inputMode="decimal" min={0} step="any" value={amt} onChange={(e) => setAmt(e.target.value)} /></label>
@@ -447,7 +515,7 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
               </div>
               <label className="pp-f"><span>Note, shown on the invoice (optional)</span><input value={note} maxLength={60} placeholder="UPI, bank transfer, cash" onChange={(e) => setNote(e.target.value)} /></label>
               {err && <p className="iv-err" role="alert">{err}</p>}
-              <div className="iv-acts"><button type="submit" className="btn" disabled={!!busy}>{busy ? 'Saving…' : 'Save payment'}</button><button type="button" className="btn ghost" onClick={() => { setAdding(false); setErr('') }}>Close</button></div>
+              <div className="iv-acts"><button type="submit" className="btn" disabled={!!busy}>{busy ? 'Saving…' : at < 0 ? 'Save payment' : 'Save change'}</button><button type="button" className="btn ghost" onClick={() => { setAdding(false); setErr('') }}>Close</button></div>
             </form>}
             {open && left > 0 && <AskPick key={JSON.stringify(b.data.ask)} d={b.data} bill={b} busy={!!busy} onPick={(ask) => write({ data: { ...b.data, ask } }, 'The invoice now asks for ' + inr(askNow(b.data, b.payments, ask)) + '.')} />}
           </section>

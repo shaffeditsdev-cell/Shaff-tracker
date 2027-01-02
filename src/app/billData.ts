@@ -21,6 +21,23 @@ export interface Line {
 export interface Part { pct: number; title: string }
 /** What the client is asked to pay now: everything left, one part of the proposal's split, or a typed amount. */
 export type Ask = { k: 'full' } | { k: 'part'; i: number } | { k: 'amount'; v: number }
+/** Every fixed word on the paper. An invoice keeps only the ones that were changed; an emptied one is left off the page. */
+export const wordsFor = (final: boolean) => ({
+  title: final ? 'Invoice' : 'Pro forma', number: final ? 'Invoice number' : 'Pro forma number', billedTo: 'Billed to', date: 'Date', proforma: 'Pro forma', period: 'Work period', gstin: 'GSTIN:',
+  work: 'Work', sac: 'SAC', amount: 'Amount', monthly: 'Monthly', once: 'One-time',
+  net: 'Before GST', cgst: 'CGST', sgst: 'SGST', igst: 'IGST', total: 'Total', received: 'Received', balance: 'Balance', extra: 'Received extra',
+  partPaid: 'paid', now: 'To pay now', by: 'by', full: 'Paid in full', payTo: 'Pay to',
+  note: final ? '' : 'This is a pro forma invoice, not a tax invoice. The price is settled on the final invoice.',
+  email: 'Email', website: 'Website', phone: 'Phone / WhatsApp', address: 'Address', page: 'Page',
+})
+export type InvoiceWords = ReturnType<typeof wordsFor>
+/** These say which kind of paper it is, so they start fresh when a pro forma becomes final or the next month is billed. */
+export function carryWords(w?: Partial<InvoiceWords>): Partial<InvoiceWords> | undefined {
+  const { title: _t, number: _n, note: _o, ...rest } = w || {} // eslint-disable-line @typescript-eslint/no-unused-vars
+  return Object.keys(rest).length ? rest : undefined
+}
+/** Parts of the page that can be left off. */
+export type Hideable = 'period' | 'inWords' | 'parts' | 'ask'
 export interface Payment { on: string; amount: number; note: string }
 export interface BillData {
   lines: Line[]
@@ -40,6 +57,10 @@ export interface BillData {
   brand?: Partial<Company>
   /** Its name in the footer; empty = Pro forma invoice, Invoice or Tax invoice. */
   foot?: string
+  words?: Partial<InvoiceWords>
+  hide?: Hideable[]
+  /** GST percent; left out = 18. */
+  gst?: number
   /** What the proposal said when this was last saved, to point out later changes to it. Nothing follows the proposal by itself. */
   seen?: Offer
 }
@@ -65,11 +86,12 @@ export type BillFields = Omit<Bill, 'id' | 'updated_at'>
 export const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100
 export const lineTotal = (l: Line, months: number) => r2(l.amount * (l.monthly ? months : 1))
 export const isMonthly = (d: Pick<BillData, 'lines'>) => d.lines.some((l) => l.monthly)
-export function totals(d: Pick<BillData, 'lines' | 'months' | 'tax'>) {
+export const gstOf = (d: Pick<BillData, 'gst'>) => d.gst ?? GST
+export function totals(d: Pick<BillData, 'lines' | 'months' | 'tax' | 'gst'>) {
   const net = r2(d.lines.reduce((n, l) => n + lineTotal(l, d.months), 0))
   // Half and half first, so CGST and SGST always add up to the tax shown.
-  const half = r2((net * GST) / 200)
-  const tax = d.tax === 'none' ? 0 : d.tax === 'local' ? r2(half * 2) : r2((net * GST) / 100)
+  const half = r2((net * gstOf(d)) / 200)
+  const tax = d.tax === 'none' ? 0 : d.tax === 'local' ? r2(half * 2) : r2((net * gstOf(d)) / 100)
   return { net, tax, total: r2(net + tax) }
 }
 export const paidOf = (p: Payment[]) => r2(p.reduce((n, x) => n + x.amount, 0))
@@ -153,7 +175,9 @@ export function changesIn(d: ProposalData, seen: Offer | undefined): Change[] {
 /** 45_proposal_invoices.sql has not been run yet. */
 export class NotSetUp extends Error {}
 type DbError = { code?: string; message?: string }
+export const TAKEN = 'that number is already used on another invoice.'
 const fail = (x: DbError): never => {
+  if (x.code === '23505') throw new Error(TAKEN)
   if (x.code === '42P01' || x.code === 'PGRST205' || /relation .* does not exist|could not find the table/i.test(x.message || '')) throw new NotSetUp('Run supabase/45_proposal_invoices.sql first.')
   throw new Error(x.message || 'Something went wrong.')
 }
@@ -176,10 +200,10 @@ export async function listBills(): Promise<Bill[]> {
 const PF = 'SE-PI', INV = 'SE-INV'
 export const nextNumber = (bills: Bill[], stage: Bill['stage']) => nextCode(bills.map((b) => (stage === 'final' ? b.number : b.pf_number) || ''), stage === 'final' ? INV : PF)
 /** Try again with a fresh number when someone else just used it. */
-async function numbered(stage: Bill['stage'], write: (no: string) => PromiseLike<{ data: unknown; error: DbError | null }>): Promise<Bill> {
+async function numbered(stage: Bill['stage'], write: (no: string) => PromiseLike<{ data: unknown; error: DbError | null }>, typed = ''): Promise<Bill> {
   for (let i = 0; ; i++) {
-    const r = await write(nextNumber(await listBills(), stage))
-    if (r.error && r.error.code === '23505' && i < 3) continue
+    const r = await write(typed || nextNumber(await listBills(), stage))
+    if (r.error && r.error.code === '23505' && !typed && i < 3) continue
     if (r.error) fail(r.error)
     const row = (Array.isArray(r.data) ? r.data[0] : r.data) as Bill | undefined
     if (!row) throw new Error(CHANGED)
@@ -188,8 +212,8 @@ async function numbered(stage: Bill['stage'], write: (no: string) => PromiseLike
 }
 const CHANGED = 'this invoice was changed somewhere else. Reload the page and try again.'
 
-export const createBill = (f: Pick<Bill, 'proposal_id' | 'client' | 'stage' | 'data'>, date: string): Promise<Bill> =>
-  numbered(f.stage, (no) => sb.from('proposal_invoices').insert({ ...f, payments: [], ...(f.stage === 'final' ? { number: no, issued: date } : { pf_number: no, pf_date: date }) }).select(COLS).single())
+export const createBill = (f: Pick<Bill, 'proposal_id' | 'client' | 'stage' | 'data'>, date: string, typed = ''): Promise<Bill> =>
+  numbered(f.stage, (no) => sb.from('proposal_invoices').insert({ ...f, payments: [], ...(f.stage === 'final' ? { number: no, issued: date } : { pf_number: no, pf_date: date }) }).select(COLS).single(), typed)
 
 /** Only saves over the version that was on screen, so two people never undo each other's payments. */
 export async function saveBill(b: Bill, f: Partial<BillFields>): Promise<Bill> {
@@ -200,5 +224,5 @@ export async function saveBill(b: Bill, f: Partial<BillFields>): Promise<Bill> {
   return fix(row)
 }
 /** Pro forma to final: same row, same payments, a new number. The pro forma is kept as it was. */
-export const makeFinal = (b: Bill, client: string, data: BillData, date: string): Promise<Bill> =>
-  numbered('final', (no) => sb.from('proposal_invoices').update({ stage: 'final', number: no, issued: date, client, data, pf_data: { ...b.data, payments: b.payments } }).eq('id', b.id).eq('updated_at', b.updated_at).select(COLS))
+export const makeFinal = (b: Bill, client: string, data: BillData, date: string, typed = ''): Promise<Bill> =>
+  numbered('final', (no) => sb.from('proposal_invoices').update({ stage: 'final', number: no, issued: date, client, data, pf_data: { ...b.data, payments: b.payments } }).eq('id', b.id).eq('updated_at', b.updated_at).select(COLS), typed)
