@@ -223,6 +223,12 @@ export async function saveBill(b: Bill, f: Partial<BillFields>): Promise<Bill> {
   if (!row) throw new Error(CHANGED)
   return fix(row)
 }
+/** Gone for good, with its payments. Only the version that was on screen, so a payment someone just added is never lost unseen. */
+export async function deleteBill(b: Bill): Promise<void> {
+  const r = await sb.from('proposal_invoices').delete().eq('id', b.id).eq('updated_at', b.updated_at).select('id')
+  if (r.error) { if ((r.error as DbError).code === '42501') throw new Error('run supabase/48_delete_invoices.sql in Supabase first.'); fail(r.error) }
+  if (!(r.data as unknown as unknown[] | null)?.length) throw new Error(CHANGED)
+}
 /** Pro forma to final: same row, same payments, a new number. The pro forma is kept as it was. */
 export const makeFinal = (b: Bill, client: string, data: BillData, date: string, typed = ''): Promise<Bill> =>
   numbered('final', (no) => sb.from('proposal_invoices').update({ stage: 'final', number: no, issued: date, client, data, pf_data: { ...b.data, payments: b.payments } }).eq('id', b.id).eq('updated_at', b.updated_at).select(COLS), typed)

@@ -113,6 +113,10 @@
 [data-theme="light"] .iv-row { box-shadow: 0 0 0 1px var(--line); }
 .iv-row > span { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .iv-row b { font-size: 16px; overflow-wrap: anywhere; } .iv-row small { font-size: 13px; color: var(--muted); }
+/* Delete sits on the card, beside the button that opens it. */
+.iv-item { position: relative; } .iv-item .iv-row { padding-bottom: 54px; }
+.iv-item .pp-card-del { position: absolute; left: 14px; bottom: 12px; margin: 0; }
+.iv-erase:hover, .iv-erase:focus-visible { color: var(--bad); border-color: var(--bad); }
 .pp-card-acts .iv-open { border-color: var(--blue); color: var(--blue); }
 
 /* Header & footer of one invoice: the fields of docs/LookFields.tsx inside an invoice card. */

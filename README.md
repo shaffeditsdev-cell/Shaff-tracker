@@ -96,7 +96,7 @@ Each proposal has **Pro forma invoice** and **Final invoice** (on its card and i
 - **Editing:** the proposal, the pro forma and the final invoice can all be edited at any time. Editing a proposal never changes its invoices by itself: the invoice shows what changed and asks.
 - **Words & colours:** every label on an invoice, its number, GST percent, payment split, note and colours can be changed on that invoice; payments can be edited after saving.
 - **Header & footer:** the logo, text and colours can be changed on each invoice (Edit > Header & footer), or for every invoice and letter at once. Proposals have their own under **Header, footer, logo & colours**.
-- **Numbers:** `SE-PI-2027-001` and `SE-INV-2027-001`. Invoices can be cancelled, never deleted, so no number is used twice. They stay when their proposal is deleted.
+- **Numbers:** `SE-PI-2027-001` and `SE-INV-2027-001`. Invoices can be cancelled (kept in the list, number never used again) or deleted for good with their payments (`48_delete_invoices.sql`; the number can then be used again). They stay when their proposal is deleted.
 - **Business** reads the invoices each time it opens, so a payment is typed once, on the invoice. Amounts there are without GST. Monthly work replaces that client's monthly fee for the month; a pro forma counts once something is paid on it, a cancelled invoice never (`src/app/invoiceIncome.ts`).
 
 Setup: run `supabase/45_proposal_invoices.sql` once (after `12_proposals.sql`).
