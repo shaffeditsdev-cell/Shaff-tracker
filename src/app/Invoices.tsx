@@ -6,7 +6,7 @@ import { DEFAULT_COMPANY, type Company } from '../docs/engine'
 import { SaveToDrive } from './Drive'
 import { pdfName } from './docCode'
 import {
-  askName, askNow, carryWords, createBill, gstOf, changesIn, isMonthly, lastDay, lineFor, lineTotal, listBills, makeFinal, nextAsk, NotSetUp, offerOf, paidOf, partsOf, plusMonths, r2, saveBill, servicesOf, TAKEN, TAXES, totals, wordsFor,
+  askName, askNow, carryWords, createBill, deleteBill, gstOf, changesIn, isMonthly, lastDay, lineFor, lineTotal, listBills, makeFinal, nextAsk, NotSetUp, offerOf, paidOf, partsOf, plusMonths, r2, saveBill, servicesOf, TAKEN, TAXES, totals, wordsFor,
   type Ask, type Bill, type BillData, type Hideable, type InvoiceWords, type Line, type Part, type Payment, type Tax,
 } from './billData'
 import { loadAll, saveSettings } from '../docs/docData'
@@ -40,11 +40,24 @@ export default function Invoices({ at, proposals, go, onProposal }: P) {
     }, () => {})
   }, [])
   const put = (b: Bill) => setBills((l) => [b, ...(l || []).filter((x) => x.id !== b.id)].sort((a, z) => z.id - a.id))
+  async function erase(b: Bill) {
+    const paid = paidOf(b.payments)
+    if (!confirm('Delete ' + numberOf(b) + ' for ' + b.client + '?\n\nThis cannot be undone.'
+      + (converted(b) ? ' Its pro forma ' + b.pf_number + ' is deleted with it.' : '')
+      + (paid ? ' ' + inr(paid) + ' received on it is deleted too, and leaves the Business page.' : '')
+      + '\n\nThe number can be used again. If the client already has this ' + (b.stage === 'final' ? 'invoice' : 'pro forma') + ', cancel it instead.')) return
+    try {
+      await deleteBill(b)
+      setBills((l) => (l || []).filter((x) => x.id !== b.id))
+      toast(numberOf(b) + ' deleted.')
+      if (at !== 'list') go('list')
+    } catch (e) { toast('Not deleted: ' + why(e)) }
+  }
   const back = <button type="button" className="btn ghost" onClick={() => go('list')}>← All invoices</button>
 
   if (err) return <div className="iv-stack"><Tabs onProposals={() => go('')} /><div className="iv-box"><h3>{err instanceof NotSetUp ? 'One step left' : 'Could not load the invoices'}</h3><p>{err instanceof NotSetUp ? 'Run supabase/45_proposal_invoices.sql once in Supabase (SQL Editor). Then reload this page.' : why(err)}</p></div></div>
   if (!bills) return <p className="note">Loading invoices…</p>
-  if (at === 'list') return <List bills={bills} go={go} />
+  if (at === 'list') return <List bills={bills} go={go} erase={erase} />
 
   const [, kind = '', id] = /^(?:(\w+)-)?(\d+)$/.exec(at) || []
   const missing = <div className="iv-stack"><p className="note">This was not found.</p><div>{back}</div></div>
@@ -55,10 +68,10 @@ export default function Invoices({ at, proposals, go, onProposal }: P) {
   const b = bills.find((x) => x.id === +id)
   if (!b) return missing
   const p = proposals.find((x) => x.id === b.proposal_id)
-  if (kind === 'pf') return converted(b) ? <Converted key={at} b={b} co={co} go={go} back={back} /> : <One key={b.id} b={b} p={p} co={co} put={put} go={go} back={back} onProposal={onProposal} />
+  if (kind === 'pf') return converted(b) ? <Converted key={at} b={b} co={co} go={go} back={back} /> : <One key={b.id} b={b} p={p} co={co} put={put} erase={erase} go={go} back={back} onProposal={onProposal} />
   if (kind === 'editpf') return converted(b) && b.status === 'open' ? <Form key={at} kind="editpf" b={b} bills={bills} co={co} onCo={setCo} onCancel={() => go('pf-' + b.id)} onDone={(x) => { put(x); go('pf-' + x.id) }} /> : missing
   if (kind && b.status === 'open' && !(kind === 'convert' && b.stage === 'final')) return <Form key={at} kind={kind as Kind} b={b} p={p} bills={bills} co={co} onCo={setCo} onCancel={() => go(String(b.id))} onDone={(x) => { put(x); go(String(x.id)) }} />
-  return <One key={b.id} b={b} p={p} co={co} put={put} go={go} back={back} onProposal={onProposal} />
+  return <One key={b.id} b={b} p={p} co={co} put={put} erase={erase} go={go} back={back} onProposal={onProposal} />
 }
 
 const Tabs = ({ onProposals }: { onProposals: () => void }) => (
@@ -82,7 +95,7 @@ function standing(b: Bill): string {
   return (paid ? inr(paid) + ' received, ' : '') + inr(left) + ' left' + (b.data.due < iso(0) ? ' · due date passed' : '')
 }
 
-function List({ bills, go }: { bills: Bill[]; go: (inv: string) => void }) {
+function List({ bills, go, erase }: { bills: Bill[]; go: (inv: string) => void; erase: (b: Bill) => void }) {
   const [show, setShow] = useState<'all' | 'proforma' | 'final'>('all')
   const list = bills.flatMap((b) => [...(show === 'all' || b.stage === show ? [{ b, pf: false }] : []), ...(show !== 'final' && converted(b) ? [{ b, pf: true }] : [])])
   return (
@@ -98,11 +111,11 @@ function List({ bills, go }: { bills: Bill[]; go: (inv: string) => void }) {
             <small className="iv-conv">✓ Converted to final invoice {b.number}{b.status === 'cancelled' && ' (cancelled)'}</small>
           </button>
         ) : (
-          <button key={b.id} type="button" className="iv-row" onClick={() => go(String(b.id))}>
+          <div key={b.id} className="iv-item"><button type="button" className="iv-row" onClick={() => go(String(b.id))}>
             <span><b>{b.client}</b><Tag b={b} /></span>
             <small>{numberOf(b)}{b.stage === 'proforma' ? b.pf_date && ' · ' + day(b.pf_date) : b.issued && ' · ' + day(b.issued)}</small>
             <small>{standing(b)}</small>
-          </button>
+          </button><button type="button" className="btn ghost pp-dup pp-card-del" aria-label={'Delete ' + numberOf(b) + ' for ' + b.client} onClick={() => erase(b)}>Delete</button></div>
         ))}
         {!list.length && <p className="empty" style={{ color: 'var(--mute-inv)' }}>{bills.length ? 'None here.' : 'No invoices yet.'}</p>}
       </div>
@@ -444,7 +457,7 @@ function Converted({ b, co, go, back }: { b: Bill; co: Company; go: (inv: string
   )
 }
 
-function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; co: Company; put: (b: Bill) => void; go: (inv: string) => void; back: ReactNode; onProposal: (id: number) => void }) {
+function One({ b, p, co, put, erase, go, back, onProposal }: { b: Bill; p?: Proposal; co: Company; put: (b: Bill) => void; erase: (b: Bill) => Promise<void>; go: (inv: string) => void; back: ReactNode; onProposal: (id: number) => void }) {
   const [old, setOld] = useState(false) // looking at the pro forma of a final invoice
   const [busy, setBusy] = useState('')
   const [adding, setAdding] = useState(false)
@@ -530,6 +543,7 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
           <div className="iv-acts">
             {p && <button type="button" className="btn ghost" onClick={() => onProposal(p.id)}>Open the proposal</button>}
             {open && <button type="button" className="btn ghost" disabled={!!busy} onClick={cancel}>Cancel this {final ? 'invoice' : 'pro forma'}</button>}
+            <button type="button" className="btn ghost iv-erase" disabled={!!busy} onClick={async () => { setBusy('delete'); try { await erase(b) } finally { setBusy('') } }}>{busy === 'delete' ? 'Deleting…' : 'Delete this ' + (final ? 'invoice' : 'pro forma')}</button>
           </div>
         </div>
         <div className="iv-stack">
