@@ -146,9 +146,10 @@ export function servicesOf(d: ProposalData): Service[] {
   const out: Service[] = PLANS.filter((k) => d.show[k]).map((k) => ({ key: k, name: d[k].heading, monthly: d[k].billing !== 'one-time', options: d[k].plans.map((p, i) => ({ name: p.name || 'Option ' + (i + 1), price: p.price })), picked: d[k].selected }))
   const on = d.brand.items.filter((x) => x.on && x.name.trim())
   if (d.show.brand && on.length) out.push({
-    key: 'brand', name: d.brand.heading, monthly: false, picked: 0,
+    key: 'brand', name: d.brand.heading, monthly: d.brand.billing === 'monthly', picked: 0,
     options: [{ name: on.map((x) => x.name.trim()).join(', '), price: on.every((x) => x.price !== null) ? on.reduce((n, x) => n + (x.price || 0), 0) : null }],
   })
+  d.own.filter((s) => s.show).forEach((s) => out.push({ key: 's:' + s.id, name: s.heading || 'Service', monthly: s.billing !== 'one-time', options: s.plans.map((p, i) => ({ name: p.name || 'Option ' + (i + 1), price: p.price })), picked: s.selected }))
   // Price tables on custom pages: nothing says the client took them, so they start unticked.
   d.custom.filter((c) => c.show).forEach((c) => c.blocks.filter((b) => b.type === 'table').forEach((b) => (b.rows || []).filter((r) => r.name.trim() && r.price !== null).forEach((r, i) =>
     out.push({ key: 'x:' + b.id + ':' + i, name: r.name.trim(), monthly: false, options: [{ name: r.sub.trim() || c.title || 'Add', price: r.price }], picked: -1 }))))

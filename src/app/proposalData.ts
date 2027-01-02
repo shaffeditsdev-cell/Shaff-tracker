@@ -26,9 +26,38 @@ export interface PlanBlock {
   billing: Billing
 }
 export type Billing = 'monthly' | 'one-time'
+/** Monthly or one-time. The usual wording on the page (the table label and the Timeline note) follows; your own words stay. */
+export const withBilling = <T extends { label: string; notes: Item[]; billing?: Billing }>(b: T, billing: Billing): T => ({
+  ...b, billing,
+  label: b.label.replace(/· (monthly|one-time)$/i, '· ' + billing),
+  notes: b.notes.map((x) => (/^(Monthly plan|One-time project)$/.test(x.text.trim()) ? { ...x, text: billing === 'monthly' ? 'Monthly plan' : 'One-time project' } : x)),
+})
+/** A service added by hand (Photoshoot, Video shoot…): its own options page, and its own Scope and Process page. */
+export interface OwnService extends PlanBlock { id: string; show: boolean; scope: ScopePage; process: ProcessPage }
+export const OWN_IDEAS = ['Photoshoot', 'Video shoot', 'Event coverage', 'Influencer marketing']
+export function newService(name: string, billing: Billing): OwnService {
+  const low = name.toLowerCase(), header = name + ' proposal'
+  return {
+    id: uid(), show: true, label: name + ' · ' + billing, heading: name, intro: 'Planned, produced and delivered by one team.', billing,
+    plans: [{ name: 'Option 1', price: null, items: ['What is included'], foot: '' }], recommended: -1, selected: 0,
+    notes: [{ title: 'Timeline', text: billing === 'monthly' ? 'Monthly plan' : 'One-time project' }],
+    scope: { header, lead: name + ', taken care of.', text: 'Everything below is part of it.', items: items([
+      ['Planning', 'We agree the goal, the style and the schedule before the work starts.'],
+      ['Production', 'Our team brings what is needed and takes care of the work.'],
+      ['Delivery', 'Finished files, checked and ready to use.'],
+    ]) },
+    process: { header, intro: 'Clear steps, no surprises.', sub: 'For ' + low, items: items([
+      ['Brief', 'We learn what you need and what it is for.'],
+      ['Plan', 'Ideas, schedule and details agreed upfront.'],
+      ['Produce', 'We do the work, on the agreed day and in the agreed style.'],
+      ['Review', 'You see it and we fix your feedback.'],
+      ['Deliver', 'Final files handed over, ready to use.'],
+    ]) },
+  }
+}
 /** Branding has no options: a price list where you tick what this client gets. */
 export interface BrandItem { name: string; text: string; price: number | null; on: boolean }
-export interface BrandBlock { label: string; heading: string; intro: string; items: BrandItem[]; notes: Item[] }
+export interface BrandBlock { label: string; heading: string; intro: string; items: BrandItem[]; notes: Item[]; /** Left out = one-time. */ billing?: Billing }
 /** Custom pages: built from scratch out of blocks, placed anywhere in the proposal. */
 export type BlockType = 'heading' | 'text' | 'list' | 'rows' | 'grid' | 'table' | 'image' | 'notes' | 'space'
 export interface TableRow { name: string; sub: string; price: number | null }
@@ -518,6 +547,12 @@ export function scopeKeys(d: ProposalData): ScopeKey[] {
   return out
 }
 
+/** Scope and Process pages by service: the usual ones, then the ones added by hand. */
+export function servicePages(d: ProposalData): Array<{ key: string; name: string; scope: ScopePage; process: ProcessPage }> {
+  return [...scopeKeys(d).map((k) => ({ key: k as string, name: SCOPE_NAMES[k], scope: d.scopes[k], process: d.processes[k] })),
+    ...d.own.filter((s) => s.show).map((s) => ({ key: 's:' + s.id, name: s.heading || 'New service', scope: s.scope, process: s.process }))]
+}
+
 /** The agency's own logo, name and the three brand colours on the proposal. logo '' = the white Shaff Edits logo. */
 /** logoSize: percent of the usual size; left out = 100. */
 export interface ProposalLook { logo: string; logoSize?: number; name: string; dark: string; lime: string; blue: string }
@@ -580,6 +615,8 @@ export interface ProposalData {
   gads: PlanBlock
   web: PlanBlock
   brand: BrandBlock
+  /** Services added by hand, after Branding. */
+  own: OwnService[]
   custom: CustomPage[]
   investTitle: string
   investIntro: string
@@ -823,6 +860,7 @@ export function template(): ProposalData {
         ['Timeline', 'One-time project'],
       ]),
     },
+    own: [],
     custom: [],
     investTitle: 'Investment',
     investIntro: 'Your selected plan at a glance.',
@@ -888,6 +926,7 @@ export function withDefaults(d: Partial<ProposalData>): ProposalData {
     look: { ...t.look, ...d.look },
     content: fixContent({ ...t.content, ...d.content }), smm: { ...t.smm, ...d.smm }, combo: { ...t.combo, ...d.combo }, ads: { ...t.ads, ...d.ads }, seo: { ...t.seo, ...d.seo },
     gads: { ...t.gads, ...d.gads }, web: { ...t.web, ...d.web }, brand: { ...t.brand, ...d.brand },
+    own: Array.isArray(d.own) ? d.own : [],
     custom: Array.isArray(d.custom) ? d.custom : [],
     show: { ...t.show, ...d.show },
     scopes: scopesFrom(d, t),

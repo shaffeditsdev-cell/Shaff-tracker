@@ -13,10 +13,10 @@ import { nextCode, pdfName } from './docCode'
 import { toast } from './lib'
 import { PAGE_H, PAGE_W, pagesPdf } from './pagePdf'
 import {
-  brandTotal, createProposal, DEFAULT_LOOK, deleteProposal, listProposals, logoFromFile, money, PAGE_MODES, PAGES, periodDate, saveProposal, SCOPE_NAMES, scopeKeys, SERVICES, storageMode, taglineFor, taglineIsAuto, template, unifiedPages, autoTagline,
+  brandTotal, createProposal, DEFAULT_LOOK, deleteProposal, listProposals, logoFromFile, money, newService, OWN_IDEAS, PAGE_MODES, PAGES, periodDate, saveProposal, servicePages, SERVICES, withBilling, storageMode, taglineFor, taglineIsAuto, template, unifiedPages, autoTagline,
   autoStrategyIntro, autoStrategyTitle, autoCoreText, autoCoreWord, coreTextFor, coreTextIsAuto, coreWordFor, coreWordIsAuto, pillarsAreAuto, pillarsFor, strategyIntroFor, strategyIntroIsAuto, strategyTitleFor, strategyTitleIsAuto,
   newBlock, newCustomPage, uid, WORDS,
-  type Bg, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ProposalLook, type ScopePage, type Words,
+  type Bg, type Billing, type OwnService, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ProposalLook, type ScopePage, type ServiceKey, type Words,
 } from './proposalData'
 import { useStore } from './store'
 import ClientLogo from './ClientLogo'
@@ -69,6 +69,7 @@ export default function Proposals() {
         key={p.id}
         p={p}
         codes={list.filter((x) => x.id !== p.id).map((x) => x.data.ref)}
+        used={list.filter((x) => x.id !== p.id).flatMap((x) => x.data.own)}
         bill={billOf(p.id)}
         onInvoice={invoice}
         onBack={() => open(null)}
@@ -148,7 +149,7 @@ function InvoiceButtons({ p, bill, go, before, cls = 'btn ghost' }: { p: Proposa
   return <>{b('Open ' + bill.pf_number, String(bill.id))}{b('Make final invoice', 'convert-' + bill.id)}</>
 }
 
-function Editor({ p, codes, bill, onInvoice, onBack, onSaved, onDeleted }: { p: Proposal; codes: string[]; bill?: Bill; onInvoice: (inv: string) => void; onBack: () => void; onSaved: (p: Proposal) => void; onDeleted: () => void }) {
+function Editor({ p, codes, used, bill, onInvoice, onBack, onSaved, onDeleted }: { p: Proposal; codes: string[]; /** Services added by hand on other proposals, newest first. */ used: OwnService[]; bill?: Bill; onInvoice: (inv: string) => void; onBack: () => void; onSaved: (p: Proposal) => void; onDeleted: () => void }) {
   const [d, setD] = useState<ProposalData>(p.data)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -276,7 +277,7 @@ function Editor({ p, codes, bill, onInvoice, onBack, onSaved, onDeleted }: { p: 
         </div>
       </div>
       <div className="pp-wrap">
-        <Side d={d} up={up} jump={jump} codes={codes} people={people} custom={custom} setCustom={setCustom} />
+        <Side d={d} up={up} jump={jump} codes={codes} used={used} people={people} custom={custom} setCustom={setCustom} />
         <Preview d={d} pageRefs={pageRefs} />
       </div>
       {ask && <TwinAsk name={d.client.trim()} twins={ask.twins} onAnswer={ask.done} />}
@@ -317,7 +318,13 @@ function PageJump({ d, jump }: { d: ProposalData; jump: (k: string) => void }) {
 
 type Up = (patch: Partial<ProposalData>) => void
 
-const SVC_KEYS: PageKey[] = ["content", "smm", "combo", "ads", "seo", "gads", "web", "brand"]
+const SVC_KEYS: ServiceKey[] = ["content", "smm", "combo", "ads", "seo", "gads", "web", "brand"]
+
+/** Monthly or One-time, on every service. */
+function BillingPick({ name, value, onChange }: { name: string; value: Billing; onChange: (b: Billing) => void }) {
+  return <select className="pp-bill" aria-label={'Monthly or one-time: ' + name} value={value} onClick={(e) => e.stopPropagation()} onChange={(e) => onChange(e.target.value as Billing)}><option value="monthly">Monthly</option><option value="one-time">One-time</option></select>
+}
+const billingOf = (d: ProposalData, k: ServiceKey): Billing => d[k].billing || (k === 'brand' ? 'one-time' : 'monthly')
 
 function Sec({ k, title, d, up, jump, children, open }: { k?: PageKey; title: string; d: ProposalData; up: Up; jump: (k: string) => void; children: ReactNode; open?: boolean }) {
   const on = k ? d.show[k] : true
@@ -325,6 +332,7 @@ function Sec({ k, title, d, up, jump, children, open }: { k?: PageKey; title: st
     <details className={'pp-sec' + (on ? '' : ' off')} open={open} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && k) jump(k) }}>
       <summary>
         <span>{title}</span>
+        {k && (SVC_KEYS as PageKey[]).includes(k) && <BillingPick name={title} value={billingOf(d, k as ServiceKey)} onChange={(b) => up({ [k]: withBilling(d[k as ServiceKey], b) })} />}
         {k && (
           <label className="pp-show" onClick={(e) => e.stopPropagation()} title="Include this page in the proposal">
             <input type="checkbox" checked={on} onChange={(e) => up({ show: { ...d.show, [k]: e.target.checked } })} />
@@ -478,7 +486,7 @@ function Brand({ b, onChange }: { b: BrandBlock; onChange: (b: BrandBlock) => vo
             <>
               <div className="pp-two">
                 <F label="Name" value={x.name} onChange={(v) => setItem(i, { name: v })} />
-                <label className="pp-f"><span>Price, one-time (₹)</span>
+                <label className="pp-f"><span>{b.billing === 'monthly' ? 'Price per month (₹)' : 'Price, one-time (₹)'}</span>
                   <input type="number" min={0} step={500} inputMode="numeric" placeholder="Empty shows —" value={x.price ?? ''}
                     onChange={(e) => setItem(i, { price: e.target.value === '' ? null : Math.max(0, +e.target.value) })} />
                 </label>
@@ -575,7 +583,7 @@ function LookFields({ look, onChange }: { look: ProposalLook; onChange: (l: Prop
   )
 }
 
-function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalData; up: Up; jump: (k: string) => void; codes: string[]; people: People | null; custom: boolean; setCustom: (v: boolean) => void }) {
+function Side({ d, up, jump, codes, used, people, custom, setCustom }: { d: ProposalData; up: Up; jump: (k: string) => void; codes: string[]; used: OwnService[]; people: People | null; custom: boolean; setCustom: (v: boolean) => void }) {
   // The list is open by itself until somebody is chosen.
   const [pick, setPick] = useState(!d.who && !d.client.trim())
   const nameBox = useRef<HTMLDivElement>(null)
@@ -584,6 +592,8 @@ function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalDa
   const free = nextCode(codes, CODE)
   const sp = { d, up, jump }
   const unified = unifiedPages(d)
+  const setOwn = (id: string, patch: Partial<OwnService>) => up({ own: d.own.map((s) => (s.id === id ? { ...s, ...patch } : s)) })
+  const addSvc = <AddService used={used} have={d.own} onAdd={(s) => { up({ own: [...d.own, s] }); setTimeout(() => jump('s:' + s.id), 80) }} />
   const list = (a: string[], i: number, v: string) => a.map((x, j) => (j === i ? v : x))
   return (
     <aside className="pp-side" aria-label="Customise the proposal">
@@ -591,13 +601,19 @@ function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalDa
         <p className="pp-note">Tick what this client gets. Each service is its own page, and the Investment page adds up the ticked ones.</p>
         <div className="pp-svc">
           {SERVICES.map(([k, label]) => (
-            <label key={k} className={d.show[k] ? 'on' : ''}>
+            <div key={k} className={d.show[k] ? 'on' : ''}><label>
               <input type="checkbox" checked={d.show[k]} onChange={(e) => { up({ show: { ...d.show, [k]: e.target.checked } }); if (e.target.checked) setTimeout(() => jump(k), 60) }} />
               <span>{label}</span>
-              <em>{k === 'web' || k === 'brand' ? 'One-time' : 'Monthly'}</em>
-            </label>
+            </label><BillingPick name={label} value={billingOf(d, k)} onChange={(b) => up({ [k]: withBilling(d[k], b) })} /></div>
+          ))}
+          {d.own.map((s) => (
+            <div key={s.id} className={s.show ? 'on' : ''}><label>
+              <input type="checkbox" checked={s.show} onChange={(e) => { setOwn(s.id, { show: e.target.checked }); if (e.target.checked) setTimeout(() => jump('s:' + s.id), 60) }} />
+              <span>{s.heading || 'New service'}</span>
+            </label><BillingPick name={s.heading} value={s.billing} onChange={(b) => setOwn(s.id, withBilling(s, b))} /></div>
           ))}
         </div>
+        {addSvc}
       </Sec>
       <div className="pp-custom-h">
         <div><b>Custom pages</b><span>Build a page from scratch about anything, and place it anywhere.</span></div>
@@ -670,11 +686,11 @@ function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalDa
           <ScopeFields sc={d.scopeAll} onChange={(sc) => up({ scopeAll: sc })} />
         ) : (
           <>
-            {!scopeKeys(d).length && <p className="pp-note">Tick a service above to get its Scope page.</p>}
-            {scopeKeys(d).map((k, i) => (
+            {!servicePages(d).length && <p className="pp-note">Tick a service above to get its Scope page.</p>}
+            {servicePages(d).map(({ key: k, name, scope }, i) => (
               <div key={k} className="pp-scope-one">
-                <p className="pp-h"><button type="button" className="pp-link" onClick={() => jump(i ? 'scope:' + k : 'scope')}>{SCOPE_NAMES[k]} →</button></p>
-                <ScopeFields sc={d.scopes[k]} onChange={(sc) => up({ scopes: { ...d.scopes, [k]: sc } })} />
+                <p className="pp-h"><button type="button" className="pp-link" onClick={() => jump(i ? 'scope:' + k : 'scope')}>{name} →</button></p>
+                <ScopeFields sc={scope} onChange={(sc) => (k.startsWith('s:') ? setOwn(k.slice(2), { scope: sc }) : up({ scopes: { ...d.scopes, [k]: sc } }))} />
               </div>
             ))}
           </>
@@ -692,13 +708,12 @@ function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalDa
           </>
         ) : (
           <>
-            {!scopeKeys(d).length && <p className="pp-note">Tick a service above to get its Process page.</p>}
-            {scopeKeys(d).map((k, i) => {
-              const pr = d.processes[k]
-              const set = (patch: Partial<ProcessPage>) => up({ processes: { ...d.processes, [k]: { ...pr, ...patch } } })
+            {!servicePages(d).length && <p className="pp-note">Tick a service above to get its Process page.</p>}
+            {servicePages(d).map(({ key: k, name, process: pr }, i) => {
+              const set = (patch: Partial<ProcessPage>) => (k.startsWith('s:') ? setOwn(k.slice(2), { process: { ...pr, ...patch } }) : up({ processes: { ...d.processes, [k]: { ...pr, ...patch } } }))
               return (
                 <div key={k} className="pp-scope-one">
-                  <p className="pp-h"><button type="button" className="pp-link" onClick={() => jump(i ? 'process:' + k : 'process')}>{SCOPE_NAMES[k]} →</button></p>
+                  <p className="pp-h"><button type="button" className="pp-link" onClick={() => jump(i ? 'process:' + k : 'process')}>{name} →</button></p>
                   <F label="Header (top right)" value={pr.header} onChange={(v) => set({ header: v })} />
                   <F label="Line under the title" value={pr.intro} onChange={(v) => set({ intro: v })} />
                   <F label="Small caps line" value={pr.sub} onChange={(v) => set({ sub: v })} />
@@ -710,7 +725,7 @@ function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalDa
         )}
       </Sec>
       <details className="pp-sec pp-group">
-        <summary><span>Services</span><small>{SVC_KEYS.filter((k) => d.show[k]).length} of {SVC_KEYS.length} shown</small></summary>
+        <summary><span>Services</span><small>{SVC_KEYS.filter((k) => d.show[k]).length + d.own.filter((s) => s.show).length} of {SVC_KEYS.length + d.own.length} shown</small></summary>
         <div className="pp-group-b">
         <Sec k="content" title="Content Creation" {...sp}>
           <Plans b={d.content} onChange={(b) => up({ content: b })} />
@@ -736,6 +751,21 @@ function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalDa
         <Sec k="brand" title="Branding" {...sp}>
           <Brand b={d.brand} onChange={(b) => up({ brand: b })} />
         </Sec>
+        {d.own.map((s) => (
+          <details key={s.id} className={'pp-sec' + (s.show ? '' : ' off')} onToggle={(e) => { if ((e.target as HTMLDetailsElement).open) jump('s:' + s.id) }}>
+            <summary><span>{s.heading || 'New service'}</span>
+              <BillingPick name={s.heading} value={s.billing} onChange={(b) => setOwn(s.id, withBilling(s, b))} />
+              <label className="pp-show" onClick={(e) => e.stopPropagation()} title="Include this page in the proposal">
+                <input type="checkbox" checked={s.show} onChange={(e) => setOwn(s.id, { show: e.target.checked })} /><span>{s.show ? 'Shown' : 'Hidden'}</span>
+              </label></summary>
+            <div className="pp-sec-b">
+              <Plans b={s} onChange={(b) => setOwn(s.id, b)} />
+              <p className="pp-note">Its Scope and Process pages are under Scope and Process above.</p>
+              <button type="button" className="btn ghost pp-svc-del" onClick={() => { if (confirm('Delete ' + (s.heading || 'this service') + ' from this proposal?')) up({ own: d.own.filter((x) => x.id !== s.id) }) }}>Delete this service</button>
+            </div>
+          </details>
+        ))}
+        {addSvc}
         </div>
       </details>
       <Sec k="investment" title="Investment" {...sp}>
@@ -770,6 +800,26 @@ function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalDa
 
 // ---------------------------------------------------------------- preview + pages
 
+/** Add a service that is not in the list. One used on another proposal comes with its options, prices and pages. */
+function AddService({ used, have, onAdd }: { used: OwnService[]; have: OwnService[]; onAdd: (s: OwnService) => void }) {
+  const [open, setOpen] = useState(false), [name, setName] = useState(''), [billing, setBilling] = useState<Billing>('one-time')
+  const key = (s: string) => s.trim().toLowerCase(), has = (s: string) => have.some((x) => key(x.heading) === key(s))
+  const before = used.filter((s, i) => s.heading.trim() && !has(s.heading) && used.findIndex((x) => key(x.heading) === key(s.heading)) === i).slice(0, 8)
+  const ideas = OWN_IDEAS.filter((x) => !has(x) && !before.some((s) => key(s.heading) === key(x)))
+  const done = (s: OwnService) => { onAdd(s); setOpen(false); setName(''); setBilling('one-time') }
+  const add = () => { if (!name.trim()) return; if (has(name)) { toast(name.trim() + ' is already in this proposal.'); return } done(newService(name.trim(), billing)) }
+  if (!open) return <button type="button" className="pp-add" onClick={() => setOpen(true)}>+ Add a service</button>
+  return (
+    <div className="pp-item pp-addsvc" role="group" aria-label="Add a service">
+      {!!before.length && <><p className="pp-h">Used before, with its prices</p><div className="pp-ideas">{before.map((s) => <button key={s.id} type="button" onClick={() => done({ ...structuredClone(s), id: uid(), show: true })}>{s.heading}</button>)}</div></>}
+      <label className="pp-f"><span>Name of the new service</span><input autoFocus value={name} maxLength={80} placeholder="e.g. Photoshoot" onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } if (e.key === 'Escape') setOpen(false) }} /></label>
+      <div className="pp-ideas">{ideas.map((x) => <button key={x} type="button" aria-pressed={name === x} onClick={() => setName(x)}>{x}</button>)}</div>
+      <label className="pp-f"><span>How it is charged</span><select value={billing} onChange={(e) => setBilling(e.target.value as Billing)}><option value="monthly">Monthly</option><option value="one-time">One-time</option></select></label>
+      <div className="pp-cacts"><button type="button" className="btn" disabled={!name.trim()} onClick={add}>Add service</button><button type="button" className="btn ghost" onClick={() => setOpen(false)}>Cancel</button></div>
+    </div>
+  )
+}
+
 interface Entry { key: string; label: string; node: (n: number) => ReactNode; /** Pages in one group share a section number. */ grp?: string; n?: number }
 
 /** The pages in order: standard pages that are switched on, with custom pages slotted in after the page they follow. */
@@ -784,14 +834,15 @@ function entries(d: ProposalData): Entry[] {
       // Unified: one Scope page. Otherwise one per ticked service (Content + Social Media share one).
       if (d.show.scope) {
         if (uni) out.push({ key: 'scope', label: 'Scope', grp: 'scope', node: (n) => <ScopePg s={d.scopeAll} d={d} n={n} /> })
-        else scopeKeys(d).forEach((sk, i) => out.push({ key: i ? 'scope:' + sk : 'scope', label: 'Scope · ' + SCOPE_NAMES[sk], grp: 'scope', node: (n) => <ScopePg s={d.scopes[sk]} d={d} n={n} /> }))
+        else servicePages(d).forEach((s, i) => out.push({ key: i ? 'scope:' + s.key : 'scope', label: 'Scope · ' + s.name, grp: 'scope', node: (n) => <ScopePg s={s.scope} d={d} n={n} /> }))
       }
     } else if (k === 'process') {
       if (d.show.process) {
         if (uni) out.push({ key: 'process', label, grp: 'process', node: (n) => <Page k={k} d={d} n={n} /> })
-        else scopeKeys(d).forEach((sk, i) => out.push({ key: i ? 'process:' + sk : 'process', label: 'Process · ' + SCOPE_NAMES[sk], grp: 'process', node: (n) => <ProcessPg p={d.processes[sk]} d={d} n={n} /> }))
+        else servicePages(d).forEach((s, i) => out.push({ key: i ? 'process:' + s.key : 'process', label: 'Process · ' + s.name, grp: 'process', node: (n) => <ProcessPg p={s.process} d={d} n={n} /> }))
       }
     } else if (d.show[k]) out.push({ key: k, label, node: (n) => <Page k={k} d={d} n={n} /> })
+    if (k === 'brand') d.own.filter((s) => s.show).forEach((s, i) => out.push({ key: 's:' + s.id, label: s.heading || 'New service', node: (n) => <PlansPage b={s} d={d} n={n} bg={i % 2 ? 'white' : 'lime'} /> }))
     add(k)
   }
   // section numbers: every page counts once, except that all Scope pages share one number, and all Process pages another
@@ -1066,7 +1117,7 @@ function BrandPage({ b, d, n }: { b: BrandBlock; d: ProposalData; n: number }) {
       <Fit max={150} lines={2} dep={b.heading} className="pg-title">{b.heading}<Dot c="blue" /></Fit>
       <p className="pg-intro">{b.intro}</p>
       <div className={'pg-brand' + (on.length > 9 ? ' tight' : '')}>
-        <div className="pg-plans-h"><span>{b.label}</span><span>One-time</span></div>
+        <div className="pg-plans-h"><span>{b.label}</span><span>{b.billing === 'monthly' ? 'Monthly' : 'One-time'}</span></div>
         {on.map((x, i) => (
           <div key={i} className="pg-brand-r">
             <b className="pg-brand-n">{nn(i + 1)}</b>
@@ -1090,20 +1141,15 @@ interface InvRow { name: string; sub: string; price: number | null }
 const sum = (rows: InvRow[]) => (rows.length && rows.every((r) => r.price !== null) ? rows.reduce((t, r) => t + (r.price || 0), 0) : null)
 
 function Invest({ d, n }: { d: ProposalData; n: number }) {
-  const picked = (k: PlanKey): InvRow[] => {
-    const b = d[k]
-    const p = d.show[k] && b.selected >= 0 ? b.plans[b.selected] : undefined
-    return p ? [{ name: b.heading, sub: p.name, price: p.price }] : []
-  }
-  const monthly = (['content', 'smm', 'combo', 'ads', 'seo', 'gads'] as PlanKey[]).flatMap((k) => picked(k).map((r) => ({ ...r, billing: d[k].billing })))
-  const web = picked('web').map((r) => ({ ...r, billing: d.web.billing }))
-  const all = [...monthly, ...web]
-  const mRows = all.filter((r) => r.billing !== 'one-time')
-  const oRows: InvRow[] = all.filter((r) => r.billing === 'one-time')
+  const mRows: InvRow[] = [], oRows: InvRow[] = []
+  const put = (billing: Billing | undefined, r: InvRow) => (billing === 'one-time' ? oRows : mRows).push(r)
+  const plan = (b: PlanBlock) => { const p = b.plans[b.selected]; if (p) put(b.billing, { name: b.heading, sub: p.name, price: p.price }) }
+  for (const k of ['content', 'smm', 'combo', 'ads', 'seo', 'gads', 'web'] as PlanKey[]) if (d.show[k]) plan(d[k])
   if (d.show.brand) {
     const t = brandTotal(d.brand)
-    if (t.n) oRows.push({ name: d.brand.heading, sub: t.n + (t.n === 1 ? ' design' : ' designs'), price: t.price })
+    if (t.n) put(d.brand.billing || 'one-time', { name: d.brand.heading, sub: t.n + (t.n === 1 ? ' design' : ' designs'), price: t.price })
   }
+  d.own.filter((s) => s.show).forEach(plan)
   const table = (label: string, rows: InvRow[], total: string) => (
     <div className="pg-inv">
       <div className="pg-inv-h">{label}</div>
