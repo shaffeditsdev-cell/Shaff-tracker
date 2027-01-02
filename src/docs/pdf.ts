@@ -34,8 +34,8 @@ export async function toPdf(fonts: Fonts, pages: Page[], meta: { title: string; 
   doc.setTitle(meta.title)
   doc.setSubject(meta.subject)
   doc.setAuthor('Shaff Edits')
-  doc.setCreator('Shaff Edits Work Tracker · Documents')
-  doc.setProducer('Shaff Edits Work Tracker')
+  doc.setCreator('Shaff Edits · Documents')
+  doc.setProducer('Shaff Edits')
 
   const used = new Map<FontKey, PDFFont>()
   const font = async (k: FontKey) => {

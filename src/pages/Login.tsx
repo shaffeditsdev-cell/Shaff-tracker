@@ -42,7 +42,7 @@ export default function Login() {
   const providers = (['google', 'apple'] as const).filter((p) => cfg[p])
 
   useEffect(() => {
-    document.title = (mode === 'up' ? 'Create account' : 'Sign in') + ' · Shaff Edits Work Tracker'
+    document.title = (mode === 'up' ? 'Create account' : 'Sign in') + ' · Shaff Edits'
   }, [mode])
 
   useEffect(() => {

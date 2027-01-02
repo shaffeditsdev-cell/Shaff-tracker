@@ -26,7 +26,7 @@ export default function Owner() {
   const focus = (k: UpField | 'ine' | 'inp') => setTimeout(() => refs.current[k]?.focus(), 0)
 
   useEffect(() => {
-    document.title = 'Owner sign-in · Shaff Edits Work Tracker'
+    document.title = 'Owner sign-in · Shaff Edits'
     // Already signed in as the owner: go straight to the tracker.
     currentProfile().then((p) => { if (p && p.is_owner && p.status === 'approved') go('home') }).catch(() => {})
     // Arrived from the confirmation email link.

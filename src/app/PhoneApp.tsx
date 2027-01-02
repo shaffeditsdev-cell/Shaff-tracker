@@ -61,11 +61,11 @@ function IosSteps({ onClose }: { onClose: () => void }) {
       <motion.div className="ios-steps" role="dialog" aria-label="Install on iPhone"
         initial={{ y: '100%' }} animate={{ y: 0 }} exit={{ y: '100%' }} transition={{ type: 'spring', damping: 30, stiffness: 320 }}>
         <div className="grab" />
-        <h3>Add Shaff Tracker to your Home Screen</h3>
+        <h3>Add Shaff Edits to your Home Screen</h3>
         <ol>
           <li>Tap the <b>Share</b> button {SHARE} at the bottom of Safari.</li>
           <li>Scroll down and tap <b>Add to Home Screen</b>, then <b>Add</b>.</li>
-          <li>Open <b>Shaff Tracker</b> from your Home Screen and tap <b>Turn on notifications</b>.</li>
+          <li>Open <b>Shaff Edits</b> from your Home Screen and tap <b>Turn on notifications</b>.</li>
         </ol>
         <p className="sub">Using Chrome on iPhone? Open this page in Safari first.</p>
         <button className="btn" onClick={onClose}>Got it</button>
@@ -84,7 +84,7 @@ export function PhoneAppButtons() {
   return (
     <div className="app-btns">
       {mode && (
-        <button className="app-btn" onClick={mode === 'ios' ? () => setIos(true) : run(async () => { if (await promptInstall()) toast('Installed. Open Shaff Tracker from your home screen or desktop.') })}>
+        <button className="app-btn" onClick={mode === 'ios' ? () => setIos(true) : run(async () => { if (await promptInstall()) toast('Installed. Open Shaff Edits from your home screen or desktop.') })}>
           {PHONE} Install app
         </button>
       )}
@@ -114,7 +114,7 @@ export function PhoneAppNudge() {
     <section className="gcal-nudge app-nudge">
       {wantInstall ? (
         <>
-          <div><b>Get the Shaff Tracker app</b><span className="sub">Add it to your home screen: it opens full screen and can send you notifications.</span></div>
+          <div><b>Get the Shaff Edits app</b><span className="sub">Add it to your home screen: it opens full screen and can send you notifications.</span></div>
           <button className="app-btn" onClick={mode === 'prompt' ? () => promptInstall() : () => setIos(true)}>{PHONE} Install app</button>
         </>
       ) : (

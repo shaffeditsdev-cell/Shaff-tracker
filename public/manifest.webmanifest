@@ -1,7 +1,7 @@
 {
   "id": "./",
-  "name": "Shaff Edits Work Tracker",
-  "short_name": "Shaff Tracker",
+  "name": "Shaff Edits",
+  "short_name": "Shaff Edits",
   "description": "Tasks, content, attendance and meetings for the Shaff Edits team.",
   "start_url": "./",
   "scope": "./",

@@ -23,7 +23,7 @@ export default function Forgot() {
   const pw2Ref = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
-    document.title = 'Reset password · Shaff Edits Work Tracker'
+    document.title = 'Reset password · Shaff Edits'
     if (linkErr) history.replaceState(null, '', window.location.pathname)
     // The reset link brings a one-time sign-in. Supabase tells us with PASSWORD_RECOVERY.
     const { data } = sb.auth.onAuthStateChange((ev) => { if (ev === 'PASSWORD_RECOVERY') setStep('new') })

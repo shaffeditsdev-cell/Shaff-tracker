@@ -7,7 +7,7 @@ export function AuthShell({ children }: { children: ReactNode }) {
   return (
     <div id="login">
       <div className="lw">
-        <div className="lbrand"><Logo tone="white" className="lb-logo" /><h1 className="lb-sr">Shaff Edits</h1><em>Work Tracker</em></div>
+        <div className="lbrand"><Logo tone="white" className="lb-logo" /><h1 className="lb-sr">Shaff Edits</h1></div>
         {children}
       </div>
     </div>

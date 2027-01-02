@@ -258,7 +258,7 @@ function App() {
     <LayoutGroup>
       <div className="shell">
         <nav className="rail" aria-label="Sections">
-          <div className="rail-brand"><Logo className="rb-logo" /><em>Work Tracker</em></div>
+          <div className="rail-brand"><Logo className="rb-logo" /></div>
           <div className="rail-items"><NavItems kind="rail" onPick={pick} /></div>
           <div className="rail-cal"><PhoneAppButtons /><CalendarConnect compact /></div>
           <div className="rail-me">
@@ -355,7 +355,7 @@ function App() {
               <motion.nav key="panel" id="phone-menu" className="drawer" aria-label="Sections" role="dialog" aria-modal="true"
                 initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '-100%' }} transition={{ type: 'spring', stiffness: 420, damping: 40 }}>
                 <div className="drawer-head">
-                  <div className="rail-brand"><Logo className="rb-logo" /><em>Work Tracker</em></div>
+                  <div className="rail-brand"><Logo className="rb-logo" /></div>
                   <button className="icon-btn" aria-label="Close menu" autoFocus onClick={() => setDrawer(false)}><IconClose /></button>
                 </div>
                 <div className="rail-items"><NavItems kind="drawer" onPick={pick} /></div>
@@ -378,7 +378,7 @@ export default function Tracker() {
   const [me, setMe] = useState<Profile | null>(null)
 
   useEffect(() => {
-    document.title = 'Shaff Edits Work Tracker'
+    document.title = 'Shaff Edits'
     const toLogin = () => goPage('login')
     // Signed out in another tab, or the session could not be refreshed.
     const { data } = api.sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') toLogin() })
