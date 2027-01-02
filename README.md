@@ -90,7 +90,7 @@ Content is shared with the whole team in the database. Everyone approved can rea
 
 Each proposal has **Pro forma invoice** and **Final invoice** (on its card and in the editor). Both fill in from the option the client picked and the payment split on the last page. All of them are listed under Proposals > **Invoices** (`/proposals/invoices`), for the same people who see Proposals.
 
-- **One bill, one row:** a pro forma takes its part payments, and **Make final invoice** confirms the price and turns the same row into the final invoice with those payments on it. The pro forma is kept as it was.
+- **One bill, one row:** a pro forma takes its part payments, and **Make final invoice** confirms the price and turns the same row into the final invoice with those payments on it. The pro forma is kept as it was and stays in the list, marked **Converted to final invoice**.
 - **Pay now** on the PDF is the part being asked for (50% advance, then 25%...), worked out from what was already received.
 - **Months:** monthly work is billed for 1 to 12 months at a time; **Bill the month after** starts the next one.
 - **Editing:** the proposal, the pro forma and the final invoice can all be edited at any time. Editing a proposal never changes its invoices by itself: the invoice shows what changed and asks.

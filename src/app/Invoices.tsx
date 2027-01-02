@@ -22,6 +22,9 @@ const toNum = (s: string) => r2(Math.max(0, Number(s) || 0))
 const vars = (d: BillData) => ({ '--pg-dark': d.look.dark, '--pg-lime': d.look.lime, '--pg-blue': d.look.blue }) as CSSProperties
 const numberOf = (b: Bill) => (b.stage === 'final' ? b.number : b.pf_number) || ''
 
+/** A pro forma that became a final invoice. It is the same row, with the pro forma kept in pf_data, and is listed as both. */
+const converted = (b: Bill) => b.stage === 'final' && !!b.pf_number
+
 interface P { at: string; proposals: Proposal[]; go: (inv: string) => void; onProposal: (id: number) => void }
 
 export default function Invoices({ at, proposals, go, onProposal }: P) {
@@ -52,6 +55,7 @@ export default function Invoices({ at, proposals, go, onProposal }: P) {
   const b = bills.find((x) => x.id === +id)
   if (!b) return missing
   const p = proposals.find((x) => x.id === b.proposal_id)
+  if (kind === 'pf') return converted(b) ? <Converted key={at} b={b} co={co} go={go} back={back} /> : <One key={b.id} b={b} p={p} co={co} put={put} go={go} back={back} onProposal={onProposal} />
   if (kind && b.status === 'open' && !(kind === 'convert' && b.stage === 'final')) return <Form key={at} kind={kind as Kind} b={b} p={p} bills={bills} co={co} onCo={setCo} onCancel={() => go(String(b.id))} onDone={(x) => { put(x); go(String(x.id)) }} />
   return <One key={b.id} b={b} p={p} co={co} put={put} go={go} back={back} onProposal={onProposal} />
 }
@@ -79,14 +83,20 @@ function standing(b: Bill): string {
 
 function List({ bills, go }: { bills: Bill[]; go: (inv: string) => void }) {
   const [show, setShow] = useState<'all' | 'proforma' | 'final'>('all')
-  const list = bills.filter((b) => show === 'all' || b.stage === show)
+  const list = bills.flatMap((b) => [...(show === 'all' || b.stage === show ? [{ b, pf: false }] : []), ...(show !== 'final' && converted(b) ? [{ b, pf: true }] : [])])
   return (
     <div className="pp-list">
       <Tabs onProposals={() => go('')} />
       <div className="pp-list-head"><div><h2>Invoices</h2><p>Made from your proposals. Open a proposal and tap Pro forma invoice or Final invoice to add one.</p></div></div>
       {bills.length > 0 && <div className="iv-tabs" role="group" aria-label="Filter">{([['all', 'All'], ['proforma', 'Pro forma'], ['final', 'Final']] as const).map(([k, l]) => <button key={k} type="button" aria-pressed={show === k} onClick={() => setShow(k)}>{l}</button>)}</div>}
       <div className="iv-stack">
-        {list.map((b) => (
+        {list.map(({ b, pf }) => pf ? (
+          <button key={'pf' + b.id} type="button" className="iv-row" onClick={() => go('pf-' + b.id)}>
+            <span><b>{b.client}</b><span className="iv-tag">Pro forma</span></span>
+            <small>{b.pf_number}{b.pf_date && ' · ' + day(b.pf_date)}</small>
+            <small className="iv-conv">✓ Converted to final invoice {b.number}{b.status === 'cancelled' && ' (cancelled)'}</small>
+          </button>
+        ) : (
           <button key={b.id} type="button" className="iv-row" onClick={() => go(String(b.id))}>
             <span><b>{b.client}</b><Tag b={b} /></span>
             <small>{numberOf(b)}{b.stage === 'proforma' ? b.pf_date && ' · ' + day(b.pf_date) : b.issued && ' · ' + day(b.issued)}</small>
@@ -205,7 +215,7 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
       const x = kind === 'convert' ? await makeFinal(b!, name, data, date)
         : kind === 'edit' ? await saveBill(b!, { client: name, data, ...(final ? { issued: date } : { pf_date: date }) })
           : await createBill({ proposal_id: p?.id ?? b?.proposal_id ?? null, client: name, stage: final ? 'final' : 'proforma', data }, date)
-      toast(kind === 'edit' ? 'Saved.' : numberOf(x) + ' created.')
+      toast(kind === 'edit' ? 'Saved.' : kind === 'convert' ? 'Converted to final invoice ' + x.number + '. The pro forma stays in the list.' : numberOf(x) + ' created.')
       onDone(x)
     } catch (e) { setErr('Not saved: ' + why(e)); setBusy(false) }
   }
@@ -318,6 +328,50 @@ function AskPick({ d, bill, onPick, busy }: { d: BillData; bill: Pick<Bill, 'pay
 
 // ---------------------------------------------------------------- one invoice
 
+/** Download or share the PDF of a paper. */
+async function makePdf(paper: Paper, co: Company, share: boolean, setBusy: (s: string) => void) {
+  setBusy(share ? 'share' : 'pdf')
+  try {
+    const blob = await pdfOf(paper, co), name = fileName(paper)
+    const file = new File([blob], name + '.pdf', { type: 'application/pdf' })
+    if (share && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: name }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
+    }
+    download(blob, name)
+  } catch (e) { toast('Could not make the PDF: ' + why(e)) } finally { setBusy('') }
+}
+
+/** The pro forma of a final invoice, as it was when it was converted. Nothing on it changes any more. */
+function Converted({ b, co, go, back }: { b: Bill; co: Company; go: (inv: string) => void; back: ReactNode }) {
+  const [busy, setBusy] = useState('')
+  const paper = paperOf(b, false), { total } = totals(paper.data), paid = paidOf(paper.payments)
+  return (
+    <div>
+      <div className="iv-head">{back}<h2>{b.client}</h2><span className="iv-tag">Pro forma</span></div>
+      <div className="iv-cols">
+        <div className="iv-stack">
+          <section className="iv-box">
+            <div className="iv-done"><b>✓ Converted to final invoice</b><span>{b.number}{b.issued && ' · ' + day(b.issued)}{b.status === 'cancelled' && ' · cancelled'}</span></div>
+            <h3>{b.pf_number}</h3>
+            <dl className="iv-sum">
+              <div className="big" style={{ border: 0, padding: 0 }}><dt>Total</dt><dd>{inr(total)}</dd></div>
+              <div><dt>Received when converted</dt><dd>{inr(paid)}</dd></div>
+            </dl>
+            <p className="pp-note">This is the pro forma as it was. Payments and changes are made on the final invoice.</p>
+            <button type="button" className="btn" onClick={() => go(String(b.id))}>Open final invoice</button>
+            <div className="iv-acts">
+              {typeof navigator.share === 'function' && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => makePdf(paper, co, true, setBusy)}>{busy === 'share' ? 'Making the PDF…' : 'Share'}</button>}
+              <button type="button" className="btn ghost" disabled={!!busy} onClick={() => makePdf(paper, co, false, setBusy)}>{busy === 'pdf' ? 'Making the PDF…' : 'Download PDF'}</button>
+              <SaveToDrive client={b.client} name={fileName(paper)} make={() => pdfOf(paper, co)} />
+            </div>
+          </section>
+        </div>
+        <Sheets paper={paper} co={co} />
+      </div>
+    </div>
+  )
+}
+
 function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; co: Company; put: (b: Bill) => void; go: (inv: string) => void; back: ReactNode; onProposal: (id: number) => void }) {
   const [old, setOld] = useState(false) // looking at the pro forma of a final invoice
   const [busy, setBusy] = useState('')
@@ -350,17 +404,7 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
     if (!confirm('Cancel ' + numberOf(b) + '?\n\nIt stays in the list as cancelled and its number is not used again.' + (paid ? ' It has ' + inr(paid) + ' received: that stays on this cancelled invoice and does not move to a new one.' : ''))) return
     write({ status: 'cancelled' }, numberOf(b) + ' cancelled.')
   }
-  async function pdf(share: boolean) {
-    setBusy(share ? 'share' : 'pdf')
-    try {
-      const blob = await pdfOf(paper, co), name = fileName(paper)
-      const file = new File([blob], name + '.pdf', { type: 'application/pdf' })
-      if (share && navigator.canShare?.({ files: [file] })) {
-        try { await navigator.share({ files: [file], title: name }); return } catch (e) { if ((e as Error).name === 'AbortError') return }
-      }
-      download(blob, name)
-    } catch (e) { toast('Could not make the PDF: ' + why(e)) } finally { setBusy('') }
-  }
+  const pdf = (share: boolean) => makePdf(paper, co, share, setBusy)
 
   return (
     <div>
@@ -369,6 +413,7 @@ function One({ b, p, co, put, go, back, onProposal }: { b: Bill; p?: Proposal; c
         <div className="iv-stack">
           <section className="iv-box">
             <h3>{numberOf(b)}</h3>
+            {converted(b) && <p className="pp-note">Converted from pro forma {b.pf_number}. <button type="button" className="iv-link" onClick={() => go('pf-' + b.id)}>Open the pro forma</button></p>}
             <dl className="iv-sum">
               <div className="big" style={{ border: 0, padding: 0 }}><dt>Total</dt><dd>{inr(total)}</dd></div>
               <div><dt>Received</dt><dd>{inr(paid)}</dd></div>
