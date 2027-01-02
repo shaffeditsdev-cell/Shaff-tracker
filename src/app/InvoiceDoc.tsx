@@ -16,7 +16,7 @@ const words = (v: number) => { const p = Math.round(v * 100) % 100; const s = ru
 export interface Paper { final: boolean; client: string; number: string; date: string; pfNumber: string; data: BillData; payments: Payment[] }
 export function paperOf(b: Bill, final: boolean): Paper {
   const old = !final && b.stage === 'final' && b.pf_data
-  return { final, client: b.client, number: (final ? b.number : b.pf_number) || '', date: (final ? b.issued : b.pf_date) || '', pfNumber: final ? b.pf_number || '' : '', data: old || b.data, payments: old ? old.payments : b.payments }
+  return { final, client: (old && old.client) || b.client, number: (final ? b.number : b.pf_number) || '', date: (final ? b.issued : b.pf_date) || '', pfNumber: final ? b.pf_number || '' : '', data: old || b.data, payments: old ? old.payments : b.payments }
 }
 
 const wordsOf = (p: Paper) => ({ ...wordsFor(p.final), ...p.data.words })
@@ -47,6 +47,9 @@ function plan(p: Paper): { tight: boolean; pages: Line[][] } {
     if (!list.length) list.push(rest.shift()!)
     pages.push(list)
   }
+  // A long note under the last line: the total and everything below it get a page of their own.
+  const end = pages[pages.length - 1]
+  if (end.length && sum(end, true) + (pages.length > 1 ? 200 : above(true)) + under(true) > PAGE_H) pages.push([])
   return { tight: true, pages }
 }
 

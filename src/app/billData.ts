@@ -17,6 +17,8 @@ export interface Line {
   /** Before GST. For monthly work, the price of one month. */
   amount: number
   monthly: boolean
+  /** The option picked in the proposal, kept when the text is changed by hand. */
+  opt?: string
 }
 export interface Part { pct: number; title: string }
 /** What the client is asked to pay now: everything left, one part of the proposal's split, or a typed amount. */
@@ -76,7 +78,7 @@ export interface Bill {
   issued: string | null
   data: BillData
   /** The pro forma as it stood when it became final, with the payments of that moment. */
-  pf_data: (BillData & { payments: Payment[] }) | null
+  pf_data: (BillData & { payments: Payment[]; client?: string }) | null
   payments: Payment[]
   updated_at: string
 }
@@ -149,7 +151,7 @@ export function servicesOf(d: ProposalData): Service[] {
     out.push({ key: 'x:' + b.id + ':' + i, name: r.name.trim(), monthly: false, options: [{ name: r.sub.trim() || c.title || 'Add', price: r.price }], picked: -1 }))))
   return out
 }
-export const lineFor = (s: Service, i: number): Line => ({ key: s.key, name: s.name, text: s.options[i].name, amount: s.options[i].price || 0, monthly: s.monthly })
+export const lineFor = (s: Service, i: number): Line => ({ key: s.key, name: s.name, text: s.options[i].name, opt: s.options[i].name, amount: s.options[i].price || 0, monthly: s.monthly })
 
 /** The client's picks, their prices and the payment split, as the proposal has them now. */
 export interface Offer { lines: Line[]; parts: Part[] }
@@ -183,7 +185,7 @@ const fail = (x: DbError): never => {
 }
 const COLS = 'id, proposal_id, client, stage, status, pf_number, pf_date, number, issued, data, pf_data, payments, updated_at'
 const BLANK: BillData = { lines: [], from: '', months: 1, address: '', gstin: '', tax: 'local', sac: '', due: '', payTo: '', parts: [], ask: { k: 'full' }, look: DEFAULT_LOOK }
-const fix = (b: Bill): Bill => ({ ...b, data: { ...BLANK, ...b.data }, payments: b.payments || [] })
+const fix = (b: Bill): Bill => ({ ...b, data: { ...BLANK, ...b.data }, pf_data: b.pf_data && { ...BLANK, ...b.pf_data, payments: b.pf_data.payments || [] }, payments: b.payments || [] })
 
 /** Every bill, newest first. */
 export async function listBills(): Promise<Bill[]> {
@@ -225,4 +227,4 @@ export async function saveBill(b: Bill, f: Partial<BillFields>): Promise<Bill> {
 }
 /** Pro forma to final: same row, same payments, a new number. The pro forma is kept as it was. */
 export const makeFinal = (b: Bill, client: string, data: BillData, date: string, typed = ''): Promise<Bill> =>
-  numbered('final', (no) => sb.from('proposal_invoices').update({ stage: 'final', number: no, issued: date, client, data, pf_data: { ...b.data, payments: b.payments } }).eq('id', b.id).eq('updated_at', b.updated_at).select(COLS), typed)
+  numbered('final', (no) => sb.from('proposal_invoices').update({ stage: 'final', number: no, issued: date, client, data, pf_data: { ...b.data, payments: b.payments, client: b.client } }).eq('id', b.id).eq('updated_at', b.updated_at).select(COLS), typed)

@@ -30,7 +30,7 @@ export interface Place {
   taskSub: TaskSub
   /** Open proposal (Proposals page), or null for the list. */
   propId: number | null
-  /** Invoices inside Proposals: '' none · 'list' · '5' one · 'proforma-12', 'final-12' new from proposal 12 · 'edit-5' · 'convert-5' · 'next-5' the month after · 'pf-5' the pro forma that became final invoice 5. */
+  /** Invoices inside Proposals: '' none · 'list' · '5' one · 'proforma-12', 'final-12' new from proposal 12 · 'edit-5' · 'convert-5' · 'next-5' the month after · 'pf-5' the pro forma that became final invoice 5 · 'editpf-5' change that pro forma. */
   inv: string
   /** Open client (Clients page), or null for the list. */
   cliId: number | null
@@ -100,7 +100,7 @@ export function parsePath(path = window.location.pathname): Place {
     place.teamSub = parts[1] === 'approvals' || parts[1] === 'activity' ? parts[1] : 'people'
   } else if (parts[0] === 'proposals') {
     place.tab = 'proposals'
-    if (parts[1] === 'invoices') place.inv = /^((proforma|final|edit|convert|next|pf)-)?\d+$/.test(parts[2] || '') ? parts[2] : 'list'
+    if (parts[1] === 'invoices') place.inv = /^((proforma|final|edit|convert|next|pf|editpf)-)?\d+$/.test(parts[2] || '') ? parts[2] : 'list'
     else place.propId = num(parts[1])
   } else if (parts[0] === 'documents') {
     place.tab = 'documents'
