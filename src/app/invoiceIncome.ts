@@ -43,7 +43,7 @@ export function partsOfBill(b: Bill): Part[] {
 export function withInvoices(entries: Entry[], bills: Bill[], clients: Client[]): Entry[] {
   const out = [...entries], taken = new Set<number>(), fees = new Map<string, Part[]>()
   let id = -1
-  const clientOf = (b: Bill) => clients.find((c) => clientKey(c.name) === clientKey(b.client))
+  const clientOf = (b: Bill) => clients.find((c) => c.id === b.data.who?.client) || clients.find((c) => clientKey(c.name) === clientKey(b.client))
   const row = (p: Part[], c: Client | undefined): Entry => ({
     ...blankEntry(p[0].month, 'income'), id: id--, client_id: c?.id ?? null, amount: r2(p.reduce((n, x) => n + x.amount, 0)),
     payments: p.flatMap((x) => x.payments).sort((a, b) => a.on.localeCompare(b.on)), label: p[0].bill.client, bill: p[0].bill.id,
@@ -52,7 +52,7 @@ export function withInvoices(entries: Entry[], bills: Bill[], clients: Client[])
   const add = (e: Entry) => { const last = e.payments[e.payments.length - 1]; out.push({ ...e, paid_on: last && paidOf(e) >= e.amount ? last.on : null }) }
 
   for (const b of [...bills].sort((x, y) => x.id - y.id)) for (const p of partsOfBill(b)) {
-    if (p.monthly) { const k = clientKey(b.client) + '|' + p.month; fees.set(k, [...(fees.get(k) || []), p]); continue }
+    if (p.monthly) { const k = (clientOf(b)?.id ?? clientKey(b.client)) + '|' + p.month; fees.set(k, [...(fees.get(k) || []), p]); continue }
     const c = clientOf(b), e = row([p], c)
     // The same job typed in Business by hand: same client, month and amount (with or without GST).
     const twin = out.findIndex((x) => x.id > 0 && !taken.has(x.id) && x.kind === 'income' && !x.source_key && x.month === p.month && !!c && x.client_id === c.id && (x.amount === p.amount || x.amount === totals(b.data).total))

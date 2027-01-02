@@ -23,13 +23,18 @@ export interface Lead {
   /** yyyy-mm-dd or null */
   follow_up: string | null
   notes: string
+  /** For proposals and invoices (49_lead_to_client.sql). */
+  address: string
+  gstin: string
+  /** The client this lead became. */
+  client_id: number | null
   created_at: string
   updated_at: string
 }
 export type LeadFields = Omit<Lead, 'id' | 'created_at' | 'updated_at'>
 
 export function blankLead(): LeadFields {
-  return { name: '', contact_person: '', phone: '', email: '', instagram: '', website: '', location: '', source: 'Instagram', services: [], budget: null, stage: 'New', follow_up: null, notes: '' }
+  return { name: '', contact_person: '', phone: '', email: '', instagram: '', website: '', location: '', source: 'Instagram', services: [], budget: null, stage: 'New', follow_up: null, notes: '', address: '', gstin: '', client_id: null }
 }
 
 // ---- saving ----
@@ -52,9 +57,17 @@ const missingWebsite = (e: unknown) => {
   const x = e as { code?: string; message?: string } | null
   return !!x && (x.code === '42703' || x.code === 'PGRST204') && /website/i.test(x.message || '')
 }
+/** False until supabase/49_lead_to_client.sql adds the address, the GSTIN and the link to the client. */
+let hasLinks = true
+export const leadsHaveLinks = () => mode === 'local' || hasLinks
+const LINK_COLS = ['address', 'gstin', 'client_id']
+const missingLinks = (e: unknown) => {
+  const x = e as { code?: string; message?: string } | null
+  return !!x && (x.code === '42703' || x.code === 'PGRST204') && /address|gstin|client_id/i.test(x.message || '')
+}
 const BASE_FIELDS = 'id, name, contact_person, phone, email, instagram, location, source, services, budget, stage, follow_up, notes, created_at, updated_at'
-const fields = (): string => BASE_FIELDS + (hasWebsite ? ', website' : '')
-const fix = (l: Lead): Lead => ({ ...blankLead(), ...l, website: l.website || '', services: l.services || [], budget: l.budget === null || l.budget === undefined ? null : Number(l.budget) })
+const fields = (): string => BASE_FIELDS + (hasWebsite ? ', website' : '') + (hasLinks ? ', ' + LINK_COLS.join(', ') : '')
+const fix = (l: Lead): Lead => ({ ...blankLead(), ...l, website: l.website || '', address: l.address || '', gstin: l.gstin || '', client_id: l.client_id ?? null, services: l.services || [], budget: l.budget === null || l.budget === undefined ? null : Number(l.budget) })
 
 // Overview, Business and Leads can all ask at once: one request serves them, so nothing is copied in twice.
 let loading: Promise<Lead[]> | null = null
@@ -85,9 +98,12 @@ async function moveLocalToDb(rows: Lead[]): Promise<boolean> {
 }
 
 async function load(): Promise<Lead[]> {
-  hasWebsite = true
-  let r = await sb.from('leads').select(fields()).order('created_at', { ascending: false })
-  if (r.error && missingWebsite(r.error)) { hasWebsite = false; r = await sb.from('leads').select(fields()).order('created_at', { ascending: false }) }
+  hasWebsite = hasLinks = true
+  const read = () => sb.from('leads').select(fields()).order('created_at', { ascending: false })
+  let r = await read()
+  if (r.error && missingLinks(r.error)) { hasLinks = false; r = await read() }
+  if (r.error && missingWebsite(r.error)) { hasWebsite = false; r = await read() }
+  if (r.error && hasLinks && missingLinks(r.error)) { hasLinks = false; r = await read() }
   if (r.error) {
     if (!missingTable(r.error)) throw r.error
     mode = 'local'
@@ -99,7 +115,7 @@ async function load(): Promise<Lead[]> {
 }
 
 /** Only the editable fields: an open lead also carries its id, which the database refuses to change. */
-const only = (f: LeadFields) => Object.fromEntries(Object.keys(blankLead()).filter((k) => k !== 'website' || leadsHaveWebsite()).map((k) => [k, f[k as keyof LeadFields]])) as unknown as LeadFields
+const only = (f: LeadFields) => Object.fromEntries(Object.keys(blankLead()).filter((k) => (k !== 'website' || leadsHaveWebsite()) && (!LINK_COLS.includes(k) || leadsHaveLinks())).map((k) => [k, f[k as keyof LeadFields]])) as unknown as LeadFields
 
 export async function addLead(f: LeadFields): Promise<Lead> {
   const data = { ...only(f), name: f.name.trim() }

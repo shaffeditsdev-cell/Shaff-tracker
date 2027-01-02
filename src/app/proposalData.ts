@@ -1,6 +1,7 @@
 // Client proposals (Founder and Developer): the template, money formatting and saving.
 // Saved in the database once supabase/12_proposals.sql has been run; until then in this browser.
 import { isFull, sb } from '../supa'
+import type { Contact, Who } from './links'
 import type { Profile } from '../types'
 
 /** Who sees Proposals. For now the Founder and the Developer (Adhi); later Founder only:
@@ -527,6 +528,10 @@ export type Words = typeof WORDS
 
 export interface ProposalData {
   client: string
+  /** The lead or client it is for (links.ts); left out = not linked yet. */
+  who?: Who
+  /** Their phone, email, address and GSTIN for this proposal and its invoices. Not printed on the proposal. */
+  to?: Contact
   /** Official code, SE-PRO-2027-001; '' on proposals made before codes, until the PDF is saved. */
   ref: string
   look: ProposalLook

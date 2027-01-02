@@ -356,3 +356,19 @@ main.wide { max-width: 1640px; }
 .pg-grid.scope2.many > div { min-height: 142px; }
 .pp-scope-one { border-top: 1px solid var(--line, #e4e6ed); padding-top: 8px; margin-top: 8px; }
 .pp-link { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--blue, #2641ff); cursor: pointer; }
+
+/* Who a proposal is for (WhoPick.tsx). */
+.lk-pick { position: relative; display: grid; gap: 6px; margin-bottom: 12px; font-size: 13px; color: var(--ink); }
+.lk-btn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid #c9ccd6; border-radius: 12px; background: #fff; color: var(--ink); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.lk-btn b { flex: 1; min-width: 0; overflow-wrap: anywhere; } .lk-btn i { font-style: normal; }
+.lk-btn:hover, .lk-btn:focus-visible { border-color: var(--blue); }
+.lk-pick em { flex: none; padding: 3px 9px; border-radius: 99px; background: #e6f7c4; color: #2c4700; font-style: normal; font-size: 12px; font-weight: 700; } .lk-pick em.ld { background: #e7eaff; color: #1b2fd0; }
+.lk-list { display: grid; gap: 8px; padding: 8px; border: 1px solid #c9ccd6; border-radius: 14px; background: #fff; }
+.lk-list input { width: 100%; min-height: 42px; padding: 8px 12px; border: 0; border-radius: 10px; background: #f1f2f6; color: var(--ink); font: inherit; font-size: 16px; }
+.lk-opts { display: grid; max-height: 280px; overflow: auto; } .lk-opts p { margin: 6px 8px; color: var(--muted); }
+.lk-opts button, .lk-new { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 8px 10px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.lk-opts button span { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; } .lk-opts b { font-size: 15px; } .lk-opts small { color: var(--muted); font-size: 12px; }
+.lk-opts button:hover, .lk-opts button:focus-visible, .lk-opts button[aria-pressed="true"], .lk-new:hover { background: #f1f2f6; }
+.lk-new { border: 1px dashed #c9ccd6; color: #1b2fd0; font-weight: 700; }
+.lk-dlg .btn { display: block; width: 100%; margin-top: 8px; white-space: normal; }
+.lk-tick { display: flex; gap: 10px; align-items: flex-start; padding: 14px; border-radius: 14px; background: var(--white); color: var(--ink); font-size: 14px; cursor: pointer; } .lk-tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--blue); }

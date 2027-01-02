@@ -5,6 +5,9 @@ import { createPortal } from 'react-dom'
 import '../styles/proposals.css'
 import '../styles/invoice.css'
 import { listBills, type Bill } from './billData'
+import { addLead, blankLead } from './leadData'
+import { loadPeople, matches, noContact, personOf, sameName, type People, type Person } from './links'
+import { contactFor, TwinAsk, WhoPick, type Answer } from './WhoPick'
 import { SaveToDrive } from './Drive'
 import { nextCode, pdfName } from './docCode'
 import { toast } from './lib'
@@ -54,7 +57,7 @@ export default function Proposals() {
   const open = (id: number | null) => { set({ propId: id }, true); window.scrollTo(0, 0) }
 
   if (!list) return <p className="note">Loading proposals…</p>
-  if (ui.inv) return <Suspense fallback={<p className="note">Opening invoices…</p>}><Invoices at={ui.inv} proposals={list} go={invoice} onProposal={(id) => { set({ inv: '', propId: id }, true); window.scrollTo(0, 0) }} /></Suspense>
+  if (ui.inv) return <Suspense fallback={<p className="note">Opening invoices…</p>}><Invoices at={ui.inv} proposals={list} onLinked={(np) => setList((l) => (l || []).map((x) => (x.id === np.id ? np : x)))} go={invoice} onProposal={(id) => { set({ inv: '', propId: id }, true); window.scrollTo(0, 0) }} /></Suspense>
   if (ui.propId !== null) {
     const p = list.find((x) => x.id === ui.propId)
     if (!p) return (
@@ -78,7 +81,7 @@ export default function Proposals() {
   async function add(from?: Proposal) {
     try {
       let d: ProposalData
-      if (from) d = { ...structuredClone(from.data), client: from.data.client ? from.data.client + ' (copy)' : '' }
+      if (from) d = { ...structuredClone(from.data), client: from.data.client ? from.data.client + ' (copy)' : '', who: undefined, to: undefined }
       else { d = template(); [d.periodFrom, d.periodTo] = nextPeriod() }
       // look again first: someone else may have used the next code since this page was opened
       const now = await listProposals()
@@ -155,6 +158,28 @@ function Editor({ p, codes, bill, onInvoice, onBack, onSaved, onDeleted }: { p: 
 
   const up = (patch: Partial<ProposalData>) => { setD((x) => ({ ...x, ...patch })); setDirty(true) }
 
+  // Who it is for. A name typed by hand is added to Leads on saving, after a look for the same phone, email or name.
+  const [people, setPeople] = useState<People | null>(null)
+  const [custom, setCustom] = useState(false)
+  const [ask, setAsk] = useState<{ twins: ReturnType<typeof matches>; done: (a: Answer) => void } | null>(null)
+  useEffect(() => { let on = true; loadPeople().then((x) => { if (on) setPeople(x) }, () => { if (on) setPeople({ leads: [], clients: [] }) }); return () => { on = false } }, [])
+  /** The proposal with its link; null when the person went back to change something. */
+  async function withWho(x: ProposalData): Promise<ProposalData | null> {
+    const name = x.client.trim(), to = { ...noContact(), ...x.to }
+    if (x.who || !name || (!custom && sameName(name, p.client))) return x
+    const now = await loadPeople(), twins = matches({ name, ...to }, now)
+    const a: Answer = twins.length ? await new Promise<Answer>((done) => setAsk({ twins, done })) : 'new'
+    setAsk(null)
+    if (!a) return null
+    const l = a === 'new' ? await addLead({ ...blankLead(), name, ...to, source: 'Other' }) : null
+    setPeople(l ? { ...now, leads: [l, ...now.leads] } : now); setCustom(false)
+    if (l) toast(name + ' added to Leads.')
+    // What was typed stays; empty boxes are filled from the person chosen.
+    const from = l ? null : (a as Person), n: ProposalData = { ...x, who: l ? { lead: l.id } : from!.who, to: from ? { phone: to.phone || from.phone, email: to.email || from.email, address: to.address || from.address, gstin: to.gstin || from.gstin } : to }
+    setD((y) => ({ ...y, who: n.who, to: n.to }))
+    return n
+  }
+
   /** Proposals made before the official codes get theirs the first time their PDF is saved. */
   async function withCode(): Promise<ProposalData> {
     if (d.ref.trim()) return d
@@ -169,8 +194,10 @@ function Editor({ p, codes, bill, onInvoice, onBack, onSaved, onDeleted }: { p: 
     if (saving) return false
     setSaving(true)
     try {
-      const at = await saveProposal(p.id, d)
-      onSaved({ ...p, client: d.client, data: d, updated_at: at })
+      const n = await withWho(d)
+      if (!n) return false
+      const at = await saveProposal(p.id, n)
+      onSaved({ ...p, client: n.client, data: n, updated_at: at })
       setDirty(false)
       toast('Proposal saved.')
       return true
@@ -249,9 +276,10 @@ function Editor({ p, codes, bill, onInvoice, onBack, onSaved, onDeleted }: { p: 
         </div>
       </div>
       <div className="pp-wrap">
-        <Side d={d} up={up} jump={jump} codes={codes} />
+        <Side d={d} up={up} jump={jump} codes={codes} people={people} custom={custom} setCustom={setCustom} />
         <Preview d={d} pageRefs={pageRefs} />
       </div>
+      {ask && <TwinAsk name={d.client.trim()} twins={ask.twins} onAnswer={ask.done} />}
       {printing && createPortal(<div className="pp-print" style={lookVars(d)}><Doc d={d} /></div>, document.body)}
     </div>
   )
@@ -547,7 +575,11 @@ function LookFields({ look, onChange }: { look: ProposalLook; onChange: (l: Prop
   )
 }
 
-function Side({ d, up, jump, codes }: { d: ProposalData; up: Up; jump: (k: string) => void; codes: string[] }) {
+function Side({ d, up, jump, codes, people, custom, setCustom }: { d: ProposalData; up: Up; jump: (k: string) => void; codes: string[]; people: People | null; custom: boolean; setCustom: (v: boolean) => void }) {
+  // The list is open by itself until somebody is chosen.
+  const [pick, setPick] = useState(!d.who && !d.client.trim())
+  const nameBox = useRef<HTMLDivElement>(null)
+  const to = { ...noContact(), ...d.to }, linked = people ? personOf(d.who, people) : undefined
   const twin = !!d.ref.trim() && codes.some((c) => (c || '').toLowerCase() === d.ref.trim().toLowerCase())
   const free = nextCode(codes, CODE)
   const sp = { d, up, jump }
@@ -575,7 +607,18 @@ function Side({ d, up, jump, codes }: { d: ProposalData; up: Up; jump: (k: strin
         <CustomSec key={c.id} c={c} i={i} d={d} up={up} jump={jump} />
       ))}
       <Sec title="Client & details" {...sp}>
-        <F label="Client name" value={d.client} placeholder="e.g. Mr. Uzayr" onChange={(v) => up({ client: v })} />
+        <WhoPick d={d} people={people} open={pick} setOpen={setPick}
+          onPick={(x) => { up({ client: x.name, who: x.who, to: contactFor(x) }); setCustom(false); setPick(false) }}
+          onCustom={() => { up(d.who ? { client: '', who: undefined, to: undefined } : {}); setCustom(true); setPick(false); setTimeout(() => nameBox.current?.querySelector('input')?.focus(), 30) }} />
+        <div ref={nameBox}><F label="Client name on the proposal" value={d.client} placeholder="e.g. Mr. Uzayr" onChange={(v) => up({ client: v })} /></div>
+        {custom && !d.who && <p className="pp-note">A new name. It is added to Leads when you save.</p>}
+        <div className="pp-two">
+          <F label="Phone" type="tel" value={to.phone} onChange={(v) => up({ to: { ...to, phone: v.slice(0, 40) } })} />
+          <F label="Email" type="email" value={to.email} onChange={(v) => up({ to: { ...to, email: v.slice(0, 200) } })} />
+        </div>
+        <F label="Address" area value={to.address} onChange={(v) => up({ to: { ...to, address: v.slice(0, 300) } })} />
+        <F label="GST number" value={to.gstin} onChange={(v) => up({ to: { ...to, gstin: v.toUpperCase().slice(0, 15) } })} />
+        <p className="pp-note">{linked ? 'Filled in from ' + linked.name + '. Changes here are for this proposal only. ' : ''}The address and GST number go on the invoice; the proposal itself does not show them.</p>
         <F label="Proposal code" value={d.ref} placeholder={free} onChange={(v) => up({ ref: v })} />
         <p className="pp-note">{twin ? <b className="pp-over">Another proposal already has this code. </b> : 'Given automatically; you can type your own. It is on the cover and in the PDF’s file name. '}
           {(twin || !d.ref) && <button type="button" className="pp-link" onClick={() => up({ ref: free })}>Use {free}</button>}</p>
