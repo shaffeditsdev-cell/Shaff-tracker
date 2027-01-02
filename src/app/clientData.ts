@@ -5,6 +5,9 @@ import { sb } from '../supa'
 
 export const CLIENT_STATUS = ['Lead', 'Onboarding', 'Active', 'Paused', 'Ended'] as const
 
+/** How a client pays. Monthly: the same fee every month. On and off: comes back now and then. One-time: one job. */
+export const BILLING = ['Monthly', 'On and off', 'One-time'] as const
+
 export interface Client {
   id: number
   name: string
@@ -16,6 +19,8 @@ export interface Client {
   location: string
   services: string[]
   monthly_fee: number | null
+  /** One of BILLING (44_money_in_one_place.sql). */
+  billing: string
   /** yyyy-mm-dd or null */
   start_date: string | null
   status: string
@@ -30,7 +35,7 @@ export type ClientFields = Omit<Client, 'id' | 'updated_at' | 'hidden'>
 export const clientKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ')
 
 export function blankClient(name = ''): ClientFields {
-  return { name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: '', services: [], monthly_fee: null, start_date: null, status: 'Active', notes: '' }
+  return { name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: '', services: [], monthly_fee: null, billing: 'Monthly', start_date: null, status: 'Active', notes: '' }
 }
 
 // ---- saving ----
@@ -48,11 +53,17 @@ const missingTable = (e: unknown) => {
 }
 const dupName = (e: unknown) => (e as { code?: string } | null)?.code === '23505'
 const FIELDS: string = 'id, name, contact_person, phone, email, instagram, website, location, services, monthly_fee, start_date, status, notes, updated_at'
-const fix = (c: Client): Client => ({ ...blankClient(), ...c, hidden: !!c.hidden, services: c.services || [], monthly_fee: c.monthly_fee === null || c.monthly_fee === undefined ? null : Number(c.monthly_fee) })
+const fix = (c: Client): Client => ({ ...blankClient(), ...c, billing: c.billing || 'Monthly', hidden: !!c.hidden, services: c.services || [], monthly_fee: c.monthly_fee === null || c.monthly_fee === undefined ? null : Number(c.monthly_fee) })
 
 // Deleted names, kept in this browser until 14_clients_hidden.sql adds the hidden column.
 const HKEY = 'shaff-clients-hidden-v1'
 let hasHidden = true
+// False until 44_money_in_one_place.sql adds the billing column: every client then counts as Monthly.
+let hasBilling = true
+export const billingMissing = () => mode === 'db' && !hasBilling
+const cols = () => FIELDS + (hasBilling ? ', billing' : '') + (hasHidden ? ', hidden' : '')
+/** Leave out what the database does not have yet. */
+const known = <T extends { billing?: string }>(row: T): T => { if (hasBilling) return row; const { billing: _b, ...rest } = row; return rest as T } // eslint-disable-line @typescript-eslint/no-unused-vars
 function readHidden(): string[] {
   try { const a = JSON.parse(localStorage.getItem(HKEY) || '[]'); return Array.isArray(a) ? a : [] } catch { return [] }
 }
@@ -72,9 +83,10 @@ const missingHidden = (e: unknown) => {
 const shown = (): { hidden?: boolean } => (mode === 'local' || hasHidden ? { hidden: false } : {})
 
 export async function listClients(): Promise<Client[]> {
-  let r = await sb.from('clients').select(FIELDS + ', hidden').order('name')
-  hasHidden = true
-  if (r.error && missingHidden(r.error)) { hasHidden = false; r = await sb.from('clients').select(FIELDS).order('name') }
+  hasHidden = hasBilling = true
+  let r = await sb.from('clients').select(cols()).order('name')
+  if (r.error && /billing/i.test(r.error.message || '')) { hasBilling = false; r = await sb.from('clients').select(cols()).order('name') }
+  if (r.error && missingHidden(r.error)) { hasHidden = false; r = await sb.from('clients').select(cols()).order('name') }
   if (r.error) {
     if (!missingTable(r.error)) throw r.error
     mode = 'local'
@@ -96,7 +108,7 @@ async function moveLocalToDb(rows: Client[]): Promise<Client[] | null> {
   for (const c of local) {
     if (!c.name || have.has(clientKey(c.name))) continue
     const { id: _id, updated_at: _u, hidden, ...f } = fix(c) // eslint-disable-line @typescript-eslint/no-unused-vars
-    const ins = await sb.from('clients').insert({ ...f, ...(hasHidden ? { hidden: !!hidden } : {}) })
+    const ins = await sb.from('clients').insert({ ...known(f), ...(hasHidden ? { hidden: !!hidden } : {}) })
     if (ins.error && !dupName(ins.error)) return moved ? listClients() : null // not allowed or offline: try again next time
     have.add(clientKey(c.name)); moved++
   }
@@ -121,7 +133,7 @@ export async function addClient(f: ClientFields): Promise<Client> {
     writeLocal([...readLocal(), c])
     return c
   }
-  const r = await sb.from('clients').insert(data).select(FIELDS + (hasHidden ? ', hidden' : '')).single()
+  const r = await sb.from('clients').insert(known(data)).select(cols()).single()
   if (r.error) throw dupName(r.error) ? new Error('A client with this name already exists.') : r.error
   return fix(r.data as unknown as Client)
 }
@@ -135,7 +147,7 @@ export async function saveClient(id: number, f: ClientFields): Promise<Client> {
     writeLocal(readLocal().map((x) => (x.id === id ? c : x)))
     return c
   }
-  const r = await sb.from('clients').update(data).eq('id', id).select(FIELDS + (hasHidden ? ', hidden' : ''))
+  const r = await sb.from('clients').update(known(data)).eq('id', id).select(cols())
   if (r.error) throw dupName(r.error) ? new Error('A client with this name already exists.') : r.error
   if (!r.data || !r.data.length) throw new Error('Not allowed')
   return fix(r.data[0] as unknown as Client)
@@ -163,8 +175,8 @@ export async function hideClient(name: string, existing: Client | null): Promise
     return null
   }
   const r = existing
-    ? await sb.from('clients').update(row).eq('id', existing.id).select(FIELDS + ', hidden').single()
-    : await sb.from('clients').insert(row).select(FIELDS + ', hidden').single()
+    ? await sb.from('clients').update(known(row)).eq('id', existing.id).select(cols()).single()
+    : await sb.from('clients').insert(known(row)).select(cols()).single()
   if (r.error) throw r.error
   return fix(r.data as unknown as Client)
 }

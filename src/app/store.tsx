@@ -9,7 +9,7 @@ import type { Comment, CommentRow, ContentEntry, ContentKind, DirectoryEntry, In
 import { isCleared, COMPLETED, copyFor, COPY_TO_TASK, CSTAT, iso, isDone, isoToOff, normStatus, SERV, STAT, stageOf, statusOfStage, TASK_TO_COPY, toast, tsToOff, useNewServices } from './lib'
 import { canSeeProposals } from './proposalData'
 import { Outbox } from './outbox'
-import { NO_CLIENT, parsePath, pathFor, type AttSub, type DocSub, type OvTab, type Tab, type TaskSub, type TeamSub } from './nav'
+import { NO_CLIENT, parsePath, pathFor, type AttSub, type DocSub, type OvTab, type BizSub, type Tab, type TaskSub, type TeamSub } from './nav'
 
 export type { AttSub, Tab, TaskSub, TeamSub }
 
@@ -31,11 +31,14 @@ export interface UI {
   attSub: AttSub
   taskSub: TaskSub
   propId: number | null
+  inv: string
   cliId: number | null
   leadId: number | null
   docId: number | null
   docSub: DocSub
   ovTab: OvTab
+  /** Business pages (hi@shaffedits.com). */
+  bizSub: BizSub
   from: Tab | null
   /** Client calendar: where to open after a task was shared (id null = that client has no calendar yet). */
   calFocus: { id: number | null; client: string; month: number | null; week: number | null } | null
@@ -93,7 +96,6 @@ function useStoreValue(me: Profile) {
   if (start.ovTab === 'team' && !full) start.ovTab = 'today'
   if ((start.taskSub === 'load' || start.taskSub === 'perf') && !full) start.taskSub = 'list'
   if (start.tab === 'clients' && !seesCal) start.tab = 'overview'
-  if (start.tab === 'salary' && !api.canSeeSalary(me)) start.tab = 'overview'
   const [ui, setUI] = useState<UI>({
     viewer: full ? 'Owner' : me.full_name, ...FILTERS_OFF, ...start, grp: '', delArm: false, from: null, calFocus: null, fresh: null, anim: 1,
   })
@@ -102,7 +104,7 @@ function useStoreValue(me: Profile) {
   useEffect(() => {
     const path = pathFor(ui)
     if (path !== window.location.pathname) history.pushState(null, '', path + window.location.search)
-  }, [ui.tab, ui.taskEdit, ui.editId, ui.cDiv, ui.teamSub, ui.attSub, ui.taskSub, ui.propId, ui.cliId, ui.leadId, ui.docId, ui.docSub, ui.cClient, ui.fClient, ui.ovTab]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ui.tab, ui.taskEdit, ui.editId, ui.cDiv, ui.teamSub, ui.attSub, ui.taskSub, ui.propId, ui.inv, ui.cliId, ui.leadId, ui.docId, ui.docSub, ui.cClient, ui.fClient, ui.ovTab, ui.bizSub]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const pop = () => setUI((s) => {
       const p = parsePath()
@@ -112,7 +114,6 @@ function useStoreValue(me: Profile) {
       if (p.ovTab === 'team' && !full) p.ovTab = 'today'
       if ((p.taskSub === 'load' || p.taskSub === 'perf') && !full) p.taskSub = 'list'
       if (p.tab === 'clients' && !seesCal) p.tab = 'overview'
-      if (p.tab === 'salary' && !api.canSeeSalary(me)) p.tab = 'overview'
       const moved = p.tab !== 'tasks' || p.fClient !== s.fClient || p.taskSub !== s.taskSub
       return { ...s, ...(moved && p.taskEdit === null ? FILTERS_OFF : {}), ...p, from: s.from === 'tasks' ? null : s.from, delArm: false, anim: s.anim + 1 }
     })

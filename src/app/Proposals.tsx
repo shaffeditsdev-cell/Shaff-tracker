@@ -1,20 +1,24 @@
 // Proposals (Founder and Developer): client proposals built from the Shaff Edits template.
 // The side panel holds every editable part; the preview beside it is the PDF, page by page.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { createRoot } from 'react-dom/client'
 import '../styles/proposals.css'
+import '../styles/invoice.css'
+import { listBills, type Bill } from './billData'
 import { SaveToDrive } from './Drive'
 import { nextCode, pdfName } from './docCode'
 import { toast } from './lib'
+import { PAGE_H, PAGE_W, pagesPdf } from './pagePdf'
 import {
-  createProposal, DEFAULT_LOOK, deleteProposal, listProposals, logoFromFile, money, PAGE_MODES, PAGES, periodDate, saveProposal, SCOPE_NAMES, scopeKeys, SERVICES, storageMode, taglineFor, taglineIsAuto, template, unifiedPages, autoTagline,
+  brandTotal, createProposal, DEFAULT_LOOK, deleteProposal, listProposals, logoFromFile, money, PAGE_MODES, PAGES, periodDate, saveProposal, SCOPE_NAMES, scopeKeys, SERVICES, storageMode, taglineFor, taglineIsAuto, template, unifiedPages, autoTagline,
   autoStrategyIntro, autoStrategyTitle, autoCoreText, autoCoreWord, coreTextFor, coreTextIsAuto, coreWordFor, coreWordIsAuto, pillarsAreAuto, pillarsFor, strategyIntroFor, strategyIntroIsAuto, strategyTitleFor, strategyTitleIsAuto,
   newBlock, newCustomPage, uid,
   type Bg, type Block, type BlockType, type BrandBlock, type BrandItem, type CustomPage, type Item, type PageKey, type Plan, type PlanBlock, type PlanKey, type PageMode, type ProcessPage, type Proposal, type ProposalData, type ProposalLook, type ScopePage,
 } from './proposalData'
 import { useStore } from './store'
 import ClientLogo from './ClientLogo'
+
+const Invoices = lazy(() => import('./Invoices'))
 
 const BASE = import.meta.env.BASE_URL
 const LOGO_W = BASE + 'proposal/shaffedits-white.png'
@@ -41,9 +45,16 @@ export default function Proposals() {
     listProposals().then(setList).catch((e) => { setErr(e?.message || 'Could not load proposals.'); setList([]) })
   }, [])
 
+  // For the invoice buttons: which proposals already have a pro forma or final invoice. The Invoices page reports any error itself.
+  const [bills, setBills] = useState<Bill[]>([])
+  useEffect(() => { if (!ui.inv) listBills().then(setBills).catch(() => {}) }, [ui.inv])
+  const billOf = (id: number) => bills.find((b) => b.proposal_id === id && b.status === 'open')
+  const invoice = (inv: string) => { set({ inv, propId: null }, true); window.scrollTo(0, 0) }
+
   const open = (id: number | null) => { set({ propId: id }, true); window.scrollTo(0, 0) }
 
   if (!list) return <p className="note">Loading proposals…</p>
+  if (ui.inv) return <Suspense fallback={<p className="note">Opening invoices…</p>}><Invoices at={ui.inv} proposals={list} go={invoice} onProposal={(id) => { set({ inv: '', propId: id }, true); window.scrollTo(0, 0) }} /></Suspense>
   if (ui.propId !== null) {
     const p = list.find((x) => x.id === ui.propId)
     if (!p) return (
@@ -55,6 +66,8 @@ export default function Proposals() {
         key={p.id}
         p={p}
         codes={list.filter((x) => x.id !== p.id).map((x) => x.data.ref)}
+        bill={billOf(p.id)}
+        onInvoice={invoice}
         onBack={() => open(null)}
         onSaved={(np) => setList((l) => (l || []).map((x) => (x.id === np.id ? np : x)))}
         onDeleted={() => { setList((l) => (l || []).filter((x) => x.id !== p.id)); open(null) }}
@@ -77,7 +90,7 @@ export default function Proposals() {
   }
 
   async function remove(p: Proposal) {
-    if (!confirm('Delete the proposal for ' + (p.client || 'Untitled proposal') + '?\n\nThis cannot be undone.')) return
+    if (!confirm('Delete the proposal for ' + (p.client || 'Untitled proposal') + '?\n\nThis cannot be undone.' + (bills.some((b) => b.proposal_id === p.id) ? ' Its invoices stay under Invoices.' : ''))) return
     try {
       await deleteProposal(p.id)
       setList((l) => (l || []).filter((x) => x.id !== p.id))
@@ -87,6 +100,10 @@ export default function Proposals() {
 
   return (
     <div className="pp-list">
+      <div className="iv-tabs" role="group" aria-label="Show">
+        <button type="button" aria-pressed>Proposals</button>
+        <button type="button" aria-pressed={false} onClick={() => invoice('list')}>Invoices</button>
+      </div>
       <div className="pp-list-head">
         <div>
           <h2>Client proposals</h2>
@@ -105,7 +122,8 @@ export default function Proposals() {
               <div className="sub">{p.data.periodFrom ? periodDate(p.data.periodFrom) + ' – ' + periodDate(p.data.periodTo) : 'No period set'}</div>
               {p.data.ref && <div className="sub pp-ref">{p.data.ref}</div>}
               <div className="sub">Edited {ago(p.updated_at)}</div>
-              <div className="pp-card-acts">
+              <div className="pp-card-acts" onClick={(e) => e.stopPropagation()}>
+                <InvoiceButtons p={p} bill={billOf(p.id)} go={invoice} cls="btn ghost pp-dup iv-open" />
                 <button className="btn ghost pp-dup" onClick={(e) => { e.stopPropagation(); add(p) }}>Duplicate</button>
                 <button className="btn ghost pp-dup pp-card-del" aria-label={'Delete the proposal for ' + (p.client || 'Untitled proposal')} onClick={(e) => { e.stopPropagation(); remove(p) }}>Delete</button>
               </div>
@@ -119,7 +137,15 @@ export default function Proposals() {
 
 // ---------------------------------------------------------------- editor
 
-function Editor({ p, codes, onBack, onSaved, onDeleted }: { p: Proposal; codes: string[]; onBack: () => void; onSaved: (p: Proposal) => void; onDeleted: () => void }) {
+/** Convert a proposal to a pro forma or final invoice, or open the one it has. */
+function InvoiceButtons({ p, bill, go, before, cls = 'btn ghost' }: { p: Proposal; bill?: Bill; go: (inv: string) => void; before?: () => Promise<boolean>; cls?: string }) {
+  const b = (label: string, inv: string) => <button type="button" className={cls} aria-label={label + ' for ' + (p.client || 'Untitled proposal')} onClick={async () => { if (!before || await before()) go(inv) }}>{label}</button>
+  if (!bill) return <>{b('Pro forma invoice', 'proforma-' + p.id)}{b('Final invoice', 'final-' + p.id)}</>
+  if (bill.stage === 'final') return b('Open ' + bill.number, String(bill.id))
+  return <>{b('Open ' + bill.pf_number, String(bill.id))}{b('Make final invoice', 'convert-' + bill.id)}</>
+}
+
+function Editor({ p, codes, bill, onInvoice, onBack, onSaved, onDeleted }: { p: Proposal; codes: string[]; bill?: Bill; onInvoice: (inv: string) => void; onBack: () => void; onSaved: (p: Proposal) => void; onDeleted: () => void }) {
   const [d, setD] = useState<ProposalData>(p.data)
   const [dirty, setDirty] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -139,15 +165,16 @@ function Editor({ p, codes, onBack, onSaved, onDeleted }: { p: Proposal; codes: 
     return n
   }
 
-  async function save() {
-    if (saving) return
+  async function save(): Promise<boolean> {
+    if (saving) return false
     setSaving(true)
     try {
       const at = await saveProposal(p.id, d)
       onSaved({ ...p, client: d.client, data: d, updated_at: at })
       setDirty(false)
       toast('Proposal saved.')
-    } catch (e) { toast('Could not save: ' + ((e as Error)?.message || 'check your connection.')) } finally { setSaving(false) }
+      return true
+    } catch (e) { toast('Could not save: ' + ((e as Error)?.message || 'check your connection.')); return false } finally { setSaving(false) }
   }
 
   // Ctrl/Cmd+S saves; leaving with unsaved changes asks first.
@@ -183,9 +210,11 @@ function Editor({ p, codes, onBack, onSaved, onDeleted }: { p: Proposal; codes: 
     document.title = pdfTitle(named)
     // Let the print copy lay out (and fit its titles) before the print dialog opens.
     setTimeout(() => {
-      const done = () => { document.title = title; setPrinting(false); window.removeEventListener('afterprint', done) }
+      const done = () => { document.title = title; setPrinting(false); window.removeEventListener('afterprint', done); window.removeEventListener('pointerdown', done) }
       window.addEventListener('afterprint', done)
       window.print()
+      // Some phones never say that printing ended: the next tap on the page then frees the button.
+      setTimeout(() => window.addEventListener('pointerdown', done, { once: true }), 500)
     }, 250)
   }
 
@@ -213,8 +242,9 @@ function Editor({ p, codes, onBack, onSaved, onDeleted }: { p: Proposal; codes: 
         <PageJump d={d} jump={jump} />
         <div className="pp-bar-r">
           <button className={'btn ghost pp-del' + (delArm ? ' armed' : '')} onClick={remove}>{delArm ? 'Tap again to delete' : 'Delete'}</button>
-          <button className="btn ghost" onClick={pdf} disabled={printing}>Download PDF</button>
+          <button className="btn ghost" onClick={pdf} disabled={printing}>{printing ? 'Making the PDF…' : 'Download PDF'}</button>
           <SaveToDrive client={d.client} name={pdfTitle({ ...d, ref: d.ref || nextCode(codes, CODE) })} make={async () => proposalPdf(await withCode())} />
+          <InvoiceButtons p={p} bill={bill} go={onInvoice} before={async () => !dirty || save()} />
           <button className="btn" onClick={save} disabled={saving || !dirty}>{saving ? 'Saving…' : 'Save'}</button>
         </div>
       </div>
@@ -677,9 +707,6 @@ function Side({ d, up, jump, codes }: { d: ProposalData; up: Up; jump: (k: strin
 
 // ---------------------------------------------------------------- preview + pages
 
-const PAGE_W = 794 // A4 at 96 dpi
-const PAGE_H = 1123
-
 interface Entry { key: string; label: string; node: (n: number) => ReactNode; /** Pages in one group share a section number. */ grp?: string; n?: number }
 
 /** The pages in order: standard pages that are switched on, with custom pages slotted in after the page they follow. */
@@ -750,32 +777,7 @@ function Preview({ d, pageRefs }: { d: ProposalData; pageRefs: React.MutableRefO
 }
 
 /** The proposal as a real PDF file (for Save to Drive): each page drawn to an image, like the calendar PDF. */
-async function proposalPdf(d: ProposalData): Promise<Blob> {
-  const [{ default: html2canvas }, { pagesToPdf, PDF_PX }] = await Promise.all([import('html2canvas-pro'), import('../calendarPdf')])
-  const host = document.createElement('div')
-  host.className = 'pp-print pp-raster'
-  Object.entries(lookVars(d)).forEach(([k, v]) => host.style.setProperty(k, String(v)))
-  document.body.appendChild(host)
-  const root = createRoot(host)
-  try {
-    root.render(<Doc d={d} />)
-    await new Promise((r) => setTimeout(r, 400)) // let titles fit and pictures load
-    await document.fonts?.ready
-    const pages: string[] = []
-    for (const el of Array.from(host.querySelectorAll<HTMLElement>('.pg-wrap'))) {
-      const shot = await html2canvas(el, { scale: PDF_PX.w / PAGE_W, width: PAGE_W, height: PAGE_H, backgroundColor: '#ffffff', useCORS: true, logging: false,
-        onclone: (doc) => { const h = doc.querySelector<HTMLElement>('.pp-raster'); if (h) { h.style.visibility = 'visible'; h.style.left = '0px' } } })
-      const c = document.createElement('canvas')
-      c.width = PDF_PX.w; c.height = PDF_PX.h
-      const g = c.getContext('2d')!
-      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height)
-      g.drawImage(shot, 0, 0, c.width, c.height)
-      pages.push(c.toDataURL('image/jpeg', 0.9))
-    }
-    if (!pages.length) throw new Error('Every page is hidden. Switch one on first.')
-    return pagesToPdf(pages)
-  } finally { root.unmount(); host.remove() }
-}
+const proposalPdf = (d: ProposalData): Promise<Blob> => pagesPdf(<Doc d={d} />, lookVars(d))
 
 function Doc({ d }: { d: ProposalData }) {
   return <>{entries(d).map((e) => <div key={e.key} className="pg-wrap">{e.node(e.n!)}</div>)}</>
@@ -987,11 +989,6 @@ function PlansPage({ b, d, n, bg }: { b: PlanBlock; d: ProposalData; n: number; 
       )}
     </section>
   )
-}
-
-function brandTotal(b: BrandBlock): { n: number; price: number | null } {
-  const on = b.items.filter((x) => x.on && x.name.trim())
-  return { n: on.length, price: on.length && on.every((x) => x.price !== null) ? on.reduce((t, x) => t + (x.price || 0), 0) : null }
 }
 
 function BrandPage({ b, d, n }: { b: BrandBlock; d: ProposalData; n: number }) {

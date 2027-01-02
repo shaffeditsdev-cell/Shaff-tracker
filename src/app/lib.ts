@@ -219,6 +219,7 @@ export function cheer(st: string, who: string): string {
 
 /** Short message at the bottom of the screen. */
 export function toast(msg: string) {
+  document.querySelectorAll('.toast').forEach((x) => x.remove()) // one at a time: two would sit on top of each other
   const t = document.createElement('div')
   t.className = 'toast'
   t.setAttribute('role', 'status')

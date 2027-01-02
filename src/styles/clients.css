@@ -78,6 +78,7 @@
 .ct-drive { margin-top: 18px; }
 .cl-counts .late { font-weight: 700; }
 @media (max-width: 719px) {
+  .top-title.mid { font-size: clamp(15px, 4.5vw, 24px); }
   .top-title.long { font-size: clamp(15px, calc(8vw - 11.2px), 24px); white-space: nowrap; }
   /* Task cards: details on one line, due date and status always on the next */
   .tbl-tasks td:nth-child(2), .tbl-tasks td:nth-child(3), .tbl-tasks td:nth-child(4) { align-self: flex-start; }

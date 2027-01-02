@@ -147,28 +147,51 @@ const sees = (t: any) => { const p = me(); if (!p) return false; return full(p) 
 const listeners: Array<(ev: string, s: any) => void> = []
 const session = () => (me() ? { user: { id: me().id, email: me().email } } : null)
 
-const proposals: any[] = []
+// A priced sample proposal, to try the invoices with (the rest comes from the template).
+const plan = (name: string, price: number, ...items: string[]) => ({ name, price, items, foot: '' })
+const proposals: any[] = [{
+  id: nextId++, client: 'Sample client A', updated_at: new Date().toISOString(),
+  data: {
+    client: 'Sample client A', ref: 'SE-PRO-2027-001', periodFrom: '2027-01-01', periodTo: '2027-03-31',
+    content: { plans: [plan('Option 1', 30000, '8 reels', '1 shoot day'), plan('Option 2', 40000, '11 reels', '1 shoot day'), plan('Option 3', 55000, '14 reels', '2 shoot days')] },
+    ads: { plans: [plan('Option 1', 8000, '2 campaigns'), plan('Option 2', 12000, '2 campaigns, 12 ads'), plan('Option 3', 18000, '3 campaigns')] },
+  },
+}]
+const propInvoices: any[] = [] // 45_proposal_invoices.sql
 const leads: any[] = [
   { id: nextId++, name: 'Sample lead café', contact_person: 'Arjun', phone: '+91 90000 11111', email: '', instagram: '@samplecafe', location: 'Chennai', source: 'Instagram', services: ['Content', 'Meta Ads'], budget: 30000, stage: 'Meeting', follow_up: day(-1), notes: 'Wants reels + ads for the new outlet.', created_at: new Date().toISOString(), updated_at: new Date().toISOString() },
   ...([['Sample salon', 'Referral', 'Proposal sent', 45000, 2, 4], ['Sample gym', 'Instagram', 'New', 25000, 0, 1], ['Sample bakery', 'Website', 'Won', 35000, null, 20], ['Sample clinic', 'WhatsApp', 'Lost', 60000, null, 40], ['Sample boutique', 'Instagram', 'Contacted', 20000, 1, 9], ['Sample cafe 2', 'Ads', 'Negotiating', 55000, 3, 14], ['Sample studio', 'Referral', 'Won', 40000, null, 55], ['Sample hotel', 'Cold outreach', 'New', 90000, 0, 3], ['Sample store', 'Instagram', 'Meeting', 30000, -2, 25], ['Sample school', 'Website', 'Lost', 50000, null, 70]] as const)
     .map(([name, source, stage, budget, f, a]) => ({ id: nextId++, name, contact_person: '', phone: '', email: '', instagram: '', location: 'Chennai', source, services: ['Content'], budget, stage, follow_up: f === null ? null : day(f), notes: '', created_at: new Date(Date.now() - a * 864e5).toISOString(), updated_at: new Date().toISOString() })),
 ]
 const clients: any[] = [
-  { id: nextId++, name: 'Sample client A', contact_person: 'Priya', phone: '+91 98765 43210', email: 'priya@example.com', instagram: '@sampleclienta', website: 'example.com', location: 'Chennai', services: ['Content', 'Video', 'Website'], monthly_fee: 45000, start_date: '2026-06-01', status: 'Active', notes: '', updated_at: new Date().toISOString() },
+  { id: nextId++, name: 'Sample client A', contact_person: 'Priya', phone: '+91 98765 43210', email: 'priya@example.com', instagram: '@sampleclienta', website: 'example.com', location: 'Chennai', services: ['Content', 'Video', 'Website'], monthly_fee: 45000, billing: 'Monthly', start_date: '2026-06-01', status: 'Active', notes: '', updated_at: new Date().toISOString() },
   ...([['Sample client B', 38000, 'Active', ['Content', 'Design']], ['Sample client C', 52000, 'Active', ['Meta Ads', 'Content', 'SEO']], ['Sample client D', 30000, 'Onboarding', ['Website']], ['Sample client E', 25000, 'Paused', ['Content']]] as const)
-    .map(([name, fee, status, services]) => ({ id: nextId++, name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: 'Chennai', services: [...services], monthly_fee: fee, start_date: '2026-09-01', status, notes: '', updated_at: new Date().toISOString() })),
+    .map(([name, fee, status, services]) => ({ id: nextId++, name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: 'Chennai', services: [...services], monthly_fee: fee, billing: 'Monthly', start_date: '2026-09-01', status, notes: '', updated_at: new Date().toISOString() })),
 ]
+clients.push(...([['Sample client F', 'On and off'], ['Sample client G', 'One-time']] as const).map(([name, billing]) => ({ id: nextId++, name, contact_person: '', phone: '', email: '', instagram: '', website: '', location: 'Chennai', services: ['Video'], monthly_fee: null, billing, start_date: '2026-10-01', status: 'Active', notes: '', updated_at: new Date().toISOString() })))
 const hrDocs: any[] = []
 // 41_salary.sql: made-up pay and expenses.
 const salaryPeople: any[] = [['coordinator', 'Content & Social Media Coordinator', 'Full-time', 28000], ['video-editor', 'Video Editor', 'Full-time', 25000], ['content-intern', 'Content & Social Media Intern', 'Part-time intern', 6000], [null, 'Sample freelancer', 'Freelancer', null]]
   .map(([profile_id, name, kind, monthly_pay]) => ({ id: nextId++, profile_id, name, kind, monthly_pay, start_month: null, active: true, notes: '' }))
 const moneyRows: any[] = [1, 2].flatMap((back) => {
   const d = new Date(); const m = new Date(d.getFullYear(), d.getMonth() - back, 1); const month = m.getFullYear() + '-' + String(m.getMonth() + 1).padStart(2, '0') + '-01'
-  const E = (kind: string, category: string, label: string, amount: number, x: any = {}) => ({ id: nextId++, month, kind, category, label, amount, person_id: null, client_id: null, paid_on: month, repeats: false, source_key: null, notes: '', ...x })
-  return [E('income', 'Client retainers', 'Sample client B', 38000), E('income', 'One-off projects', 'Sample brand film', back === 1 ? 60000 : 20000),
+  const E = (kind: string, category: string, label: string, amount: number, x: any = {}) => ({ id: nextId++, month, kind, category, label, amount, person_id: null, client_id: null, paid_on: month, payments: [], auto: false, repeats: false, source_key: null, notes: '', ...x })
+  return [E('income', 'Client retainers', 'Sample client B', 38000), E('income', 'Client retainers', 'Sample client A', 45000), E('income', 'Client retainers', 'Sample client C', 52000, back === 1 ? { paid_on: null, payments: [{ on: month, amount: 30000, note: 'UPI', advance: false }] } : {}),
+    E('income', 'One-off projects', 'Sample client G: Brand film', back === 1 ? 60000 : 20000, back === 1 ? { paid_on: null, payments: [{ on: month, amount: 30000, note: '', advance: true }] } : {}), ...(back === 2 ? [E('income', 'On and off work', 'Sample client F: Festive reels', 18000)] : []),
     ...salaryPeople.filter((p) => p.monthly_pay).map((p) => E('expense', p.kind === 'Full-time' ? 'Salaries' : 'Stipends', p.name, p.monthly_pay, { person_id: p.id, source_key: 'pay:' + p.id })),
     E('expense', 'Office rent', 'Studio rent', 15000, { repeats: true }), E('expense', 'Software and subscriptions', 'Editing software', 4500, { repeats: true }), E('expense', 'Models and talent', 'Model, sample shoot', 5000, { paid_on: null })]
 })
+moneyRows.forEach((r) => { const c = r.kind === 'income' && clients.find((x) => r.label.startsWith(x.name)); if (c) { r.client_id = c.id; if (r.category === 'Client retainers') r.source_key = 'client:' + c.id } })
+moneyRows.push({ ...moneyRows.find((r) => r.category === 'Travel allowance') || moneyRows.find((r) => r.label === 'Model, sample shoot'), id: nextId++, category: 'Travel allowance', label: 'Cabs for two shoots', amount: 4200, paid_on: null, payments: [] })
+// For the preview: demoMoney(false) starts every amount at 0, demoMoney(true) puts the sample numbers back.
+{
+  const copy = (x: any) => JSON.parse(JSON.stringify(x)), was = copy({ clients, salaryPeople, moneyRows })
+  ;(window as any).demoMoney = (on: boolean) => {
+    const to = copy(was)
+    if (!on) { to.moneyRows = []; to.salaryPeople = []; to.clients.forEach((c: any) => { c.monthly_fee = null }) }
+    clients.splice(0, clients.length, ...to.clients); salaryPeople.splice(0, salaryPeople.length, ...to.salaryPeople); moneyRows.splice(0, moneyRows.length, ...to.moneyRows)
+  }
+}
 const driveFiles: any[] = []
 // ?demo-past: two tasks already deleted a month after completion (43_clear_completed.sql).
 const pastTasks: any[] = ['Old reel edit', 'Old teaser edit'].map((t) => ({ ...T(t, 'Sample client A', 'Video', 'video-editor', null, 'founder', 'Shared with client', -1), id: nextId++, created_at: new Date(Date.now() - 3 * 864e5).toISOString(), done_on: day(-1), completed_at: new Date(Date.now() - 864e5).toISOString() }))
@@ -177,6 +200,7 @@ function table(name: string): any[] {
   if (name === 'drive_files') return driveFiles
   if (name === 'task_refs') { const ids = new Set(tasks.filter(sees).map((t) => t.id)); return taskRefs.filter((r) => ids.has(r.task_id)).sort((a, b) => a.id - b.id) }
   if (name === 'client_drive') return clientDrive
+  if (name === 'proposal_invoices') return full(me()) ? propInvoices : []
   if (name === 'proposals') return full(me()) ? proposals : []
   if (name === 'leads') return full(me()) ? leads : []
   if (name === 'hr_documents') return full(me()) ? hrDocs : []
@@ -201,7 +225,7 @@ function table(name: string): any[] {
   return []
 }
 const taskRefs: any[] = [] // 27_task_refs.sql
-const store = (name: string) => (name === 'task_refs' ? taskRefs : name === 'salary_people' ? salaryPeople : name === 'money_entries' ? moneyRows : name === 'hr_documents' ? hrDocs : name === 'drive_files' ? driveFiles : name === 'client_drive' ? clientDrive : name === 'leads' ? leads : name === 'clients' ? clients : name === 'proposals' ? proposals : name === 'meetings' ? meetings : name === 'content_entries' ? contentRows : name === 'client_calendars' ? calendars : name === 'calendar_items' ? calItems : name === 'profiles' ? people : name === 'tasks' ? tasks : name === 'task_comments' ? comments : invites)
+const store = (name: string) => (name === 'proposal_invoices' ? propInvoices : name === 'task_refs' ? taskRefs : name === 'salary_people' ? salaryPeople : name === 'money_entries' ? moneyRows : name === 'hr_documents' ? hrDocs : name === 'drive_files' ? driveFiles : name === 'client_drive' ? clientDrive : name === 'leads' ? leads : name === 'clients' ? clients : name === 'proposals' ? proposals : name === 'meetings' ? meetings : name === 'content_entries' ? contentRows : name === 'client_calendars' ? calendars : name === 'calendar_items' ? calItems : name === 'profiles' ? people : name === 'tasks' ? tasks : name === 'task_comments' ? comments : invites)
 
 // 36_share_to_calendar.sql, shortened: a post's name and type are its task's, and sharing places it by due date.
 const key = (x: string) => (x || '').trim().toLowerCase().replace(/\s+/g, ' ')
@@ -278,7 +302,12 @@ function from(name: string) {
     lte: (k: string, v: any) => { cmp.push((x) => x[k] <= v); return q },
     in: (k: string, v: any[]) => { cmp.push((x) => v.includes(x[k])); return q },
     maybeSingle: () => { one = true; return q }, single: () => { one = true; return q },
-    upsert: (rows: any) => {
+    upsert: (rows: any, opt: any = {}) => {
+      if (name === 'money_entries') { // unique (month, source_key)
+        if (!calOwner()) { op = 'denied'; return q }
+        for (const r of rows) { const hit = moneyRows.find((x) => x.month === r.month && x.source_key === r.source_key); if (!hit) moneyRows.push({ id: nextId++, ...r }); else if (!opt.ignoreDuplicates) Object.assign(hit, r) }
+        return q
+      }
       if (name === 'client_drive') { const hit = clientDrive.find((x) => x.client_key === rows.client_key); if (hit) Object.assign(hit, rows); else clientDrive.push({ ...rows }); return q }
       if (name === 'client_logos') { if (OLD) { op = 'denied'; return q } const hit = logos.find((x) => x.client_key === rows.client_key); if (hit) Object.assign(hit, rows); else logos.push({ ...rows }); return q }
       if (!calOwner()) { op = 'denied'; return q }
@@ -309,6 +338,7 @@ function from(name: string) {
           ? { id: nextId++, author_id: p.id, author_name: p.full_name, created_at: new Date().toISOString(), ...patch }
           : name === 'member_invites' ? { created_at: new Date().toISOString(), ...patch }
             : name === 'drive_files' || name === 'task_refs' ? { id: nextId++, added_by: p.id, added_at: new Date().toISOString(), ...patch }
+            : name === 'proposal_invoices' ? { id: nextId++, status: 'open', pf_number: null, pf_date: null, number: null, issued: null, pf_data: null, updated_at: new Date().toISOString(), ...patch }
             : name === 'proposals' || name === 'clients' || name === 'leads' || name === 'hr_documents' ? { id: nextId++, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), ...patch }
             : { id: nextId++, created_by: p.id, created_at: new Date().toISOString(), done_on: null, notes: '', ...patch }
         store(name).unshift(data)
@@ -317,7 +347,7 @@ function from(name: string) {
         // Like the database trigger: every status change is kept.
         if (op === 'update' && patch.status && (name === 'tasks' || name === 'content_entries')) rows.forEach((x) => { if (x.status !== patch.status) history.push({ id: nextId++, kind: name === 'tasks' ? 'task' : 'content', item_id: x.id, from_status: x.status, to_status: patch.status, changed_by: meId(), changed_at: new Date().toISOString() }) })
         if (op === 'update' && name === 'tasks') ((window as any).demoWrites ||= []).push(patch) // for checks
-        if (op === 'update') rows.forEach((x) => Object.assign(x, patch, name === 'proposals' || name === 'clients' || name === 'leads' || name === 'hr_documents' ? { updated_at: new Date().toISOString() } : {}))
+        if (op === 'update') rows.forEach((x) => Object.assign(x, patch, name === 'proposal_invoices' || name === 'proposals' || name === 'clients' || name === 'leads' || name === 'hr_documents' ? { updated_at: new Date().toISOString() } : {}))
         if (op === 'update' && name === 'tasks') rows.forEach(followTask)
         if (op === 'update' && name === 'content_entries') rows.forEach((x) => { const it = calItems.find((i) => i.content_id === x.id); if (!it) return; if ('client' in patch) { offCal(x.id); x.calendar_week = x.calendar_month = null } else { it.title = x.title.trim() || it.title; it.content_type = typeOf(x) } })
         if (op === 'delete' && name === 'content_entries') rows.forEach((x) => offCal(x.id))

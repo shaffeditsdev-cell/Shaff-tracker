@@ -228,19 +228,25 @@ export const rise = {
   item: { variants: { h: RM ? { opacity: 1 } : { opacity: 0, y: 18, filter: 'blur(6px)' }, s: { opacity: 1, y: 0, filter: 'blur(0px)', transition: { duration: 0.55, ease: [0.2, 0.8, 0.2, 1] } } } },
 } as const
 
-/** Download rows as a CSV file (opens fine in Excel / Sheets). */
-export function downloadCsv(name: string, head: string[], rows: Array<Array<string | number | null | undefined>>) {
+/** Rows as the text of a CSV file (opens fine in Excel / Sheets). */
+export function csvText(head: string[], rows: Array<Array<string | number | null | undefined>>): string {
   const q = (v: string | number | null | undefined) => {
     const s = v === null || v === undefined ? '' : String(v)
-    // Cells starting with = + - @ are read as formulas by spreadsheets.
-    const safe = /^[=+\-@]/.test(s) ? "'" + s : s
+    // Cells starting with = + - @ are read as formulas by spreadsheets; a plain negative number is safe.
+    const safe = typeof v !== 'number' && /^[=+\-@]/.test(s) ? "'" + s : s
     return /[",\n]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe
   }
-  const csv = '\ufeff' + [head, ...rows].map((r) => r.map(q).join(',')).join('\r\n')
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
+  return '\ufeff' + [head, ...rows].map((r) => r.map(q).join(',')).join('\r\n')
+}
+/** Hand over a file. */
+export function saveFile(name: string, data: BlobPart, type: string) {
+  const url = URL.createObjectURL(new Blob([data], { type }))
   const a = document.createElement('a')
   a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 2000)
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
+}
+export function downloadCsv(name: string, head: string[], rows: Array<Array<string | number | null | undefined>>) {
+  saveFile(name, csvText(head, rows), 'text/csv;charset=utf-8')
 }
 
 /** Greeting that rises in word by word. */

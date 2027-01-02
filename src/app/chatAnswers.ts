@@ -291,7 +291,7 @@ function offerAnswer(w: World, a: Ask): string {
   if (w.offers === 'failed') return FAILED('the proposals')
   const l = w.offers.filter((o) => (!a.client || norm(o.client) === norm(a.client)) && within(o.updated, a.range))
   const tail = (a.client ? ' for ' + a.client : '') + (a.range ? ' last changed ' + a.range.label : '')
-  return l.length ? listed(s(l.length, 'proposal') + tail, l, (o) => row(o.client || 'No client name', 'last changed ' + dayText(w, o.updated)), 'Proposals') : `There are no proposals${tail}.`
+  return l.length ? listed(s(l.length, 'proposal') + tail, l, (o) => row(o.client || 'No client name', 'last changed ' + dayText(w, o.updated)), 'Proposals & invoices') : `There are no proposals${tail}.`
 }
 
 /** One person: what they are on, and whether they are in. */
@@ -311,7 +311,7 @@ export function answer(w: World, question: string, before: Ask | null): { text: 
   if (!said || /^(hi|hello|hey|help|good (morning|afternoon|evening))( there)?$/.test(said) || /\bwhat can you (do|answer)\b/.test(said)) return stop(HELP)
   if (/^(thanks?|thank you|ok|okay|great|nice)( you| so much)?$/.test(said)) return stop('You’re welcome.')
   if (/^(?:please |pls |can you |could you |will you |i want to |i want you to )*(write|create|make|add|delete|remove|assign|change|update|edit|generate|send|book|schedule|mark|move|draft|suggest|translate|approve|reject|deny|cancel)\b/.test(said)) return stop('I can only look things up in the tracker. I can’t write, add or change anything; please do that on its page.')
-  if (/\b(salary|salaries|stipends?|expenses?|payroll|profit)\b/.test(said)) return stop('I don’t look at salaries or expenses. The Founder can see them on the Salary and Business pages.')
+  if (/\b(salary|salaries|stipends?|expenses?|payroll|profit)\b/.test(said)) return stop('I don’t look at salaries or expenses. The Founder can see them on the Business page.')
 
   const names = [...new Set([...(Array.isArray(w.clients) ? w.clients : []), ...(Array.isArray(w.leads) ? w.leads : [])].map((c) => c.name).concat(w.work.map((t) => t.client)).map((n) => n.trim()).filter(Boolean))]
   const people = [...new Set([w.me, ...w.team.map((p) => p.name), ...(w.meetings === 'failed' ? [] : w.meetings.flatMap((m) => m.people))])].filter(Boolean)

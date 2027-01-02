@@ -4,7 +4,7 @@ import type { ContentKind } from '../types'
 
 /** 'clients' is Client calendar: hi@shaffedits.com only (store.tsx sends anyone else to Overview). */
 /** 'clientList' is Clients: each client's details and work (Founder and Developer). */
-export type Tab = 'overview' | 'tasks' | 'content' | 'leads' | 'clientList' | 'clients' | 'attendance' | 'team' | 'proposals' | 'documents' | 'business' | 'salary'
+export type Tab = 'overview' | 'tasks' | 'content' | 'leads' | 'clientList' | 'clients' | 'attendance' | 'team' | 'proposals' | 'documents' | 'business'
 /** Attendance subpages; 'today' and 'calendars' are for owner accounts only. */
 export type AttSub = 'today' | 'calendars' | 'requests' | 'me' | 'leave'
 const ATT_PAGES: AttSub[] = ['calendars', 'requests', 'me', 'leave']
@@ -17,6 +17,9 @@ export type DocSub = 'home' | 'saved' | 'settings'
 export type OvTab = 'today' | 'planner' | 'pipeline' | 'team'
 export const OV_TABS: OvTab[] = ['today', 'planner', 'pipeline', 'team']
 
+/** Business for hi@shaffedits.com: Overview, every amount in and out, salaries and clients. */
+export type BizSub = 'home' | 'money' | 'people'
+
 export interface Place {
   tab: Tab
   taskEdit: number | null
@@ -27,6 +30,8 @@ export interface Place {
   taskSub: TaskSub
   /** Open proposal (Proposals page), or null for the list. */
   propId: number | null
+  /** Invoices inside Proposals: '' none · 'list' · '5' one · 'proforma-12', 'final-12' new from proposal 12 · 'edit-5' · 'convert-5' · 'next-5' the month after. */
+  inv: string
   /** Open client (Clients page), or null for the list. */
   cliId: number | null
   /** Open lead (Leads page), or null for the list. */
@@ -39,6 +44,7 @@ export interface Place {
   /** Tasks: the client board that is open ('' = the client logos, NO_CLIENT = work without a client). */
   fClient: string
   ovTab: OvTab
+  bizSub: BizSub
 }
 
 /** Stands for work that has no client. */
@@ -47,21 +53,20 @@ export const NO_CLIENT = '-'
 const BASE = import.meta.env.BASE_URL.replace(/\/$/, '')
 
 /** Order of the main sections, used to slide pages left or right. */
-export const ORDER: Tab[] = ['overview', 'business', 'salary', 'tasks', 'content', 'leads', 'clientList', 'clients', 'attendance', 'team', 'proposals', 'documents']
+export const ORDER: Tab[] = ['overview', 'business', 'tasks', 'content', 'leads', 'clientList', 'clients', 'attendance', 'team', 'proposals', 'documents']
 
 export function pathFor(p: Place): string {
   let s = ''
   if (p.tab === 'overview') s = p.ovTab === 'today' ? '' : 'overview/' + p.ovTab
   else if (p.tab === 'tasks') s = 'tasks' + (p.taskSub === 'meetings' ? '/meetings' : p.taskSub === 'load' ? '/team-load' : p.taskSub === 'perf' ? '/performance' : p.taskEdit !== null ? '/' + p.taskEdit : p.fClient ? '/client/' + encodeURIComponent(p.fClient) : '')
   else if (p.tab === 'content') s = 'content/' + (p.cClient ? 'client/' + encodeURIComponent(p.cClient) + '/' : '') + (p.cDiv === 'copy' ? 'copy' : 'ideas') + (p.editId !== null ? '/' + p.editId : '')
-  else if (p.tab === 'business') s = 'business'
-  else if (p.tab === 'salary') s = 'salary'
+  else if (p.tab === 'business') s = 'business' + (p.bizSub === 'money' ? '/in-and-out' : p.bizSub === 'people' ? '/salaries-and-clients' : '')
   else if (p.tab === 'leads') s = 'leads' + (p.leadId !== null ? '/' + p.leadId : '')
   else if (p.tab === 'clientList') s = 'clients' + (p.cliId !== null ? '/' + p.cliId : '')
   else if (p.tab === 'clients') s = 'client-calendar'
   else if (p.tab === 'attendance') s = 'attendance' + (p.attSub === 'today' ? '' : '/' + p.attSub)
   else if (p.tab === 'team') s = 'team' + (p.teamSub === 'people' ? '' : '/' + p.teamSub)
-  else if (p.tab === 'proposals') s = 'proposals' + (p.propId !== null ? '/' + p.propId : '')
+  else if (p.tab === 'proposals') s = 'proposals' + (p.inv ? '/invoices' + (p.inv === 'list' ? '' : '/' + p.inv) : p.propId !== null ? '/' + p.propId : '')
   else if (p.tab === 'documents') s = 'documents' + (p.docId !== null ? '/' + p.docId : p.docSub === 'home' ? '' : '/' + p.docSub)
   return BASE + '/' + s
 }
@@ -69,12 +74,12 @@ export function pathFor(p: Place): string {
 export function parsePath(path = window.location.pathname): Place {
   const parts = path.slice(BASE.length).replace(/^\/+|\/+$/g, '').split('/')
   const num = (x?: string) => (x && /^\d+$/.test(x) ? +x : null)
-  const place: Place = { tab: 'overview', taskEdit: null, editId: null, cDiv: 'ideation', teamSub: 'people', attSub: 'today', taskSub: 'list', propId: null, cliId: null, leadId: null, docId: null, docSub: 'home', cClient: '', fClient: '', ovTab: 'today' }
+  const place: Place = { tab: 'overview', taskEdit: null, editId: null, cDiv: 'ideation', teamSub: 'people', attSub: 'today', taskSub: 'list', propId: null, inv: '', cliId: null, leadId: null, docId: null, docSub: 'home', cClient: '', fClient: '', ovTab: 'today', bizSub: 'home' }
   if (parts[0] === 'overview') place.ovTab = OV_TABS.includes(parts[1] as OvTab) ? (parts[1] as OvTab) : 'today'
   else if (parts[0] === 'tasks') { place.tab = 'tasks'; if (parts[1] === 'meetings') place.taskSub = 'meetings'; else if (parts[1] === 'team-load') place.taskSub = 'load'; else if (parts[1] === 'performance') place.taskSub = 'perf'; else if (parts[1] === 'client' && parts[2]) { try { place.fClient = decodeURIComponent(parts[2]) } catch { /* bad address: the logos */ } } else place.taskEdit = num(parts[1]) }
   else if (parts[0] === 'meetings') { place.tab = 'tasks'; place.taskSub = 'meetings' }
-  else if (parts[0] === 'business') place.tab = 'business'
-  else if (parts[0] === 'salary') place.tab = 'salary'
+  else if (parts[0] === 'business') { place.tab = 'business'; place.bizSub = parts[1] === 'in-and-out' ? 'money' : parts[1] === 'salaries-and-clients' ? 'people' : 'home' }
+  else if (parts[0] === 'salary') { place.tab = 'business'; place.bizSub = 'money' } // old address
   else if (parts[0] === 'leads') { place.tab = 'leads'; place.leadId = num(parts[1]) }
   else if (parts[0] === 'clients') { place.tab = 'clientList'; place.cliId = num(parts[1]) }
   else if (parts[0] === 'client-calendar' || (parts[0] === 'content' && parts[1] === 'calendar')) place.tab = 'clients' // old address too
@@ -95,7 +100,8 @@ export function parsePath(path = window.location.pathname): Place {
     place.teamSub = parts[1] === 'approvals' || parts[1] === 'activity' ? parts[1] : 'people'
   } else if (parts[0] === 'proposals') {
     place.tab = 'proposals'
-    place.propId = num(parts[1])
+    if (parts[1] === 'invoices') place.inv = /^((proforma|final|edit|convert|next)-)?\d+$/.test(parts[2] || '') ? parts[2] : 'list'
+    else place.propId = num(parts[1])
   } else if (parts[0] === 'documents') {
     place.tab = 'documents'
     place.docId = num(parts[1])

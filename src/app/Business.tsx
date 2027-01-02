@@ -3,14 +3,13 @@
 import { motion, MotionConfig } from 'motion/react'
 import { useEffect, useState } from 'react'
 import '../styles/insights.css'
-import '../styles/salary.css'
 import { canSeeSalary } from '../supa'
 import { Empty } from './bits'
 import { AreaChart, buckets, Delta, downloadCsv, HBars, inPeriod, inr, inrShort, Num, PERIODS, Progress, rise, Seg, series, Spark, Words, type Period } from './charts'
 import { listClients, type Client } from './clientData'
 import { iso, isoToOff, tsToOff } from './lib'
 import { listLeads, OPEN_STAGES, SOURCES, STAGES, type Lead } from './leadData'
-import MoneyPages from './MoneyPages'
+import Money from './Money'
 import { useStore } from './store'
 
 const PKEY = 'shaff-biz-period'
@@ -36,10 +35,10 @@ function Panel({ title, wide, children }: { title: string; wide?: boolean; child
   return <motion.section {...rise.item} className={'panel' + (wide ? ' wide' : '')}><h2>{title}</h2>{children}</motion.section>
 }
 
-/** hi@ also gets income, expenses and profit; Adhi sees clients and leads only. */
+/** hi@ gets the money pages; Adhi sees clients and leads only. */
 export default function Business() {
   const { me } = useStore()
-  return canSeeSalary(me) ? <MoneyPages><Pipeline /></MoneyPages> : <Pipeline />
+  return canSeeSalary(me) ? <Money /> : <Pipeline />
 }
 
 function Pipeline() {
@@ -63,7 +62,7 @@ function Pipeline() {
 
   const shown = clients.filter((c) => !c.hidden)
   const active = shown.filter((c) => c.status === 'Active')
-  const fee = (c: Client) => c.monthly_fee || 0
+  const fee = (c: Client) => (c.billing === 'Monthly' ? c.monthly_fee || 0 : 0)
   const revenue = active.reduce((a, c) => a + fee(c), 0)
   const onboarding = shown.filter((c) => c.status === 'Onboarding').reduce((a, c) => a + fee(c), 0)
   const open = leads.filter((l) => OPEN_STAGES.includes(l.stage))

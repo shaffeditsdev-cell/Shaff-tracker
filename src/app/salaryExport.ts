@@ -1,36 +1,41 @@
-// Downloads for one month on the Salary page: PDF (Shaff Edits colours), CSV and ODS (OpenDocument spreadsheet).
+// Downloads for any month or run of months in Business: PDF (Shaff Edits colours), CSV and ODS (OpenDocument spreadsheet).
 // Loaded only when someone downloads.
 import fontkit from '@pdf-lib/fontkit'
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib'
 import { LOGO_URL } from '../docs/engine'
 import regularUrl from '../docs/fonts/DMSans-Regular.ttf?url'
 import boldUrl from '../docs/fonts/DMSans-Bold.ttf?url'
-import { downloadCsv, inr } from './charts'
-import { byCategory, history, monthLabel, split, sum, totals, type Entry } from './salaryData'
+import { csvText, inr, saveFile } from './charts'
+import type { Client } from './clientData'
+import { advanceOf, byCategory, cash, filled, catName, history, leftOf, monthLabel, paidOf, split, sum, sumLeft, totals, type Entry } from './salaryData'
 
-const fileName = (month: string, ext: string) => 'shaff-edits-money-' + month.slice(0, 7) + '.' + ext
+/** The months to include, and what the period is called. */
+export interface Period { months: string[]; name: string }
+export type Format = 'pdf' | 'csv' | 'ods'
+/** What the files are made from. */
+export interface Source { entries: Entry[]; clients: Client[] }
+/** The months of the period; for a single month, the months before it too. */
+const monthRows = (entries: Entry[], p: Period) => (p.months.length > 1 ? filled(entries, p.months).map((m) => ({ month: m, ...totals(entries, m) })) : history(entries, last(p)).reverse())
+/** Every payment that moved in these months, by date, whatever month it was for. */
+const moved = (entries: Entry[], p: Period) => entries.flatMap((e) => e.payments.filter((x) => p.months.includes(x.on.slice(0, 7) + '-01')).map((x) => ({ e, x }))).sort((a, b) => a.x.on.localeCompare(b.x.on) || a.e.id - b.e.id)
+const last = (p: Period) => p.months[p.months.length - 1]
+const fileName = (p: Period, ext: string) => 'shaff-edits-money-' + (p.months.length > 1 ? p.months[0].slice(0, 7) + '-to-' : '') + last(p).slice(0, 7) + '.' + ext
 const dayText = (d: string) => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
-const status = (e: Entry) => (e.paid_on ? (e.kind === 'income' ? 'Received ' : 'Paid ') + dayText(e.paid_on) : e.kind === 'income' ? 'To receive' : 'To pay')
+const status = (e: Entry) => (!e.amount ? 'Left out' : e.payments.length && leftOf(e) ? money(paidOf(e)) + ' of ' + money(e.amount) : e.paid_on ? (e.kind === 'income' ? 'Received ' : 'Paid ') + dayText(e.paid_on) : e.kind === 'income' ? 'To receive' : 'To pay')
 const money = (n: number) => (n < 0 ? '-' : '') + inr(Math.abs(n))
+const paymentText = (e: Entry) => e.payments.map((x) => dayText(x.on) + ': ' + money(x.amount) + (x.advance ? ' advance' : '') + (x.note ? ' (' + x.note + ')' : '')).join('; ')
 const profitWord = (n: number) => (n < 0 ? 'Loss' : 'Profit')
-
-function save(name: string, data: Uint8Array, type: string) {
-  const url = URL.createObjectURL(new Blob([data as BlobPart], { type }))
-  const a = document.createElement('a')
-  a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 60000)
-}
 
 // ---------------------------------------------------------------- CSV
 
-export function toCsv(entries: Entry[], month: string) {
-  const { income, pay, other } = split(entries, month), t = totals(entries, month), m = monthLabel(month)
-  const rows = (type: string, list: Entry[]) => list.map((e) => [m, type, e.category, e.label, e.amount, status(e), e.notes])
-  downloadCsv(fileName(month, 'csv'), ['Month', 'Type', 'Category', 'Name', 'Amount (INR)', 'Status', 'Notes'], [
-    ...rows('Income', income), ...rows('Team pay', pay), ...rows('Other expense', other),
-    [m, 'Total', '', 'Total income', t.income, '', ''], [m, 'Total', '', 'Total expenses', t.expense, '', ''],
-    [m, 'Total', '', profitWord(t.profit), Math.abs(t.profit), '', ''],
-  ])
+function csv({ entries, clients }: Source, p: Period): string {
+  const { income, pay, other } = split(entries, p.months)
+  const client = (e: Entry) => clients.find((c) => c.id === e.client_id)
+  const rows = (type: string, list: Entry[]) => [...list].sort((a, b) => a.month.localeCompare(b.month)).map((e) => [monthLabel(e.month), type, catName(e.category), e.label, client(e)?.name || '', client(e)?.billing || '', e.amount, paidOf(e), leftOf(e), advanceOf(e), status(e), paymentText(e), e.notes])
+  const total = (m: string, span: string | string[]) => { const t = totals(entries, span), c = cash(entries, span), line = (k: string, n: number) => [m, 'Total', '', k, '', '', n, '', '', '', '', '', '']
+    return [line('Income', t.income), line('Expenses', t.expense), line('Profit or loss', t.profit), line('Still to receive', t.toReceive), line('Still to pay', t.toPay), line('Cash that came in', c.in), line('Cash that went out', c.out)] }
+  return csvText(['Month', 'Type', 'Category', 'Name', 'Client', 'Type of client', 'Amount (INR)', 'Paid so far (INR)', 'Left (INR)', 'Of it advance (INR)', 'Status', 'Payments', 'Notes'],
+    [...rows('Income', income), ...rows('Team pay', pay), ...rows('Other expense', other), ...(p.months.length > 1 ? filled(entries, p.months).flatMap((m) => total(monthLabel(m), m)) : []), ...total(p.name, p.months)])
 }
 
 // ---------------------------------------------------------------- PDF
@@ -38,12 +43,12 @@ export function toCsv(entries: Entry[], month: string) {
 const C = { black: rgb(0, 0, 0), white: rgb(1, 1, 1), lime: rgb(174 / 255, 1, 0), blue: rgb(38 / 255, 65 / 255, 1), soft: rgb(242 / 255, 243 / 255, 247 / 255), muted: rgb(91 / 255, 96 / 255, 112 / 255), dim: rgb(158 / 255, 164 / 255, 178 / 255) }
 interface Col { t: string; w: number; right?: boolean }
 
-export async function toPdf(entries: Entry[], month: string) {
+async function pdf({ entries, clients }: Source, p: Period): Promise<Uint8Array> {
   const bytes = async (u: string) => { const r = await fetch(u); if (!r.ok) throw new Error('A file for the PDF could not be loaded.'); return r.arrayBuffer() }
   const [rb, bb, lb] = await Promise.all([bytes(regularUrl), bytes(boldUrl), bytes(LOGO_URL)])
   const doc = await PDFDocument.create()
   doc.registerFontkit(fontkit)
-  doc.setTitle('Income and expenses, ' + monthLabel(month)); doc.setAuthor('Shaff Edits')
+  doc.setTitle('Income and expenses, ' + p.name); doc.setAuthor('Shaff Edits')
   const font = await doc.embedFont(rb, { subset: true }), bold = await doc.embedFont(bb, { subset: true }), logo = await doc.embedPng(lb)
   const W = 595, H = 842, M = 40, IN = W - 2 * M, ROW = 21
   let page: PDFPage = doc.addPage([W, H])
@@ -66,8 +71,8 @@ export async function toPdf(entries: Entry[], month: string) {
   page.drawImage(logo, { x: M, y: H - 72, width: 110, height: 110 * logo.height / logo.width })
   text('Confidential', M, H - 58, 9, font, C.dim, IN, true)
   text('Income and expenses', M, H - 112, 25, bold, C.white)
-  text(monthLabel(month), M, H - 134, 14, bold, C.lime)
-  const t = totals(entries, month)
+  text(p.name, M, H - 134, 14, bold, C.lime)
+  const t = totals(entries, p.months)
   const bw = (IN - 20) / 3
   ;[['Income', t.income, C.blue, C.white, t.toReceive ? money(t.toReceive) + ' to receive' : 'All received'],
     ['Expenses', t.expense, C.white, C.black, t.toPay ? money(t.toPay) + ' to pay' : 'All paid'],
@@ -94,31 +99,44 @@ export async function toPdf(entries: Entry[], month: string) {
     room(34 + ROW * 3)
     text(title, M, y - 13, 13.5, bold); y -= 24
     head()
-    if (!rows.length) line(['Nothing in this month', ...cols.slice(1).map(() => '')], font, C.muted)
+    if (!rows.length) line(['Nothing here', ...cols.slice(1).map(() => '')], font, C.muted)
     rows.forEach((r, i) => { if (y - ROW < 56) { next(); head() } line(r, font, C.black, i % 2 ? C.soft : undefined) })
     if (total) { if (y - ROW < 56) next(); line(total, bold, C.black, C.lime) }
     y -= 22
   }
-  const cats = byCategory(entries, month)
+  const c = cash(entries, p.months), many = p.months.length > 1
+  const num = (t: string, w: number): Col => ({ t, w, right: true })
+  table('At a glance', [{ t: '', w: 0.7 }, num('Amount', 0.3)], [['Income', money(t.income)], ['Team pay', money(t.pay)], ['Other expenses', money(t.expense - t.pay)], ['Still to receive', money(t.toReceive)], ['Still to pay', money(t.toPay)], ['Cash that came in', money(c.in)], ['Cash that went out', money(c.out)]], [profitWord(t.profit), money(Math.abs(t.profit))])
+  table('Month by month', [{ t: 'Month', w: 0.34 }, num('Income', 0.22), num('Expenses', 0.22), num('Profit', 0.22)],
+    monthRows(entries, p).map((h) => [monthLabel(h.month), money(h.income), money(h.expense), money(h.profit)]), many ? ['Total', money(t.income), money(t.expense), money(t.profit)] : undefined)
+  const cats = byCategory(entries, p.months)
   table('Where the money went', [{ t: 'Category', w: 0.6 }, { t: 'Share', w: 0.15, right: true }, { t: 'Amount', w: 0.25, right: true }],
     cats.map((c) => [c.k, Math.round(c.v / t.expense * 100) + '%', money(c.v)]), ['Total expenses', '', money(t.expense)])
   const cols: Col[] = [{ t: 'Name', w: 0.36 }, { t: 'Category', w: 0.265 }, { t: 'Status', w: 0.225 }, { t: 'Amount', w: 0.15, right: true }]
-  const s = split(entries, month)
-  const rows = (l: Entry[]) => l.map((e) => [e.label, e.category, status(e), money(e.amount)])
+  const s = split(entries, p.months)
+  // One line per client and per person: billed or due, settled, left.
+  const people = (l: Entry[], name: (e: Entry) => string) => [...new Set(l.filter((e) => e.amount > 0).map(name))].sort().map((k) => { const m = l.filter((e) => name(e) === k); return { k, m, due: sum(m), left: sumLeft(m) } })
+  const by = people(s.income, (e) => clients.find((x) => x.id === e.client_id)?.name || e.label)
+  table('What each client paid', [{ t: 'Client', w: 0.34 }, { t: 'Type', w: 0.18 }, num('Agreed', 0.16), num('Received', 0.16), num('Left', 0.16)],
+    by.map((x) => [x.k, clients.find((q) => q.id === x.m[0].client_id)?.billing || '', money(x.due), money(x.due - x.left), money(x.left)]), ['Total', '', money(t.income), money(t.income - t.toReceive), money(t.toReceive)])
+  const team = people(s.pay, (e) => (e.person_id ? s.pay.find((q) => q.person_id === e.person_id && q.source_key)?.label : '') || e.label)
+  table('What each person was paid', [{ t: 'Name', w: 0.36 }, num('Pay', 0.16), num('Paid', 0.16), num('Of it advance', 0.17), num('Left', 0.15)],
+    team.map((x) => [x.k, money(x.due), money(x.due - x.left), money(x.m.reduce((n, e) => n + advanceOf(e), 0)), money(x.left)]), ['Total', money(t.pay), money(t.pay - sumLeft(s.pay)), money(s.pay.reduce((n, e) => n + advanceOf(e), 0)), money(sumLeft(s.pay))])
+  const rows = (l: Entry[]) => (many ? [...l].sort((a, b) => a.month.localeCompare(b.month)) : l).map((e) => [(many ? monthLabel(e.month, true) + ' · ' : '') + e.label, catName(e.category), status(e), money(e.amount)])
   table('Income', cols, rows(s.income), ['Total income', '', '', money(t.income)])
   table('Team pay', cols, rows(s.pay), ['Total team pay', '', '', money(sum(s.pay))])
   table('Other expenses', cols, rows(s.other), ['Total other expenses', '', '', money(sum(s.other))])
-  table('Month by month', [{ t: 'Month', w: 0.34 }, { t: 'Income', w: 0.22, right: true }, { t: 'Expenses', w: 0.22, right: true }, { t: 'Profit', w: 0.22, right: true }],
-    history(entries, month).map((h) => [monthLabel(h.month), money(h.income), money(h.expense), money(h.profit)]))
+  table('Every payment', [{ t: 'Date', w: 0.17 }, { t: 'Name', w: 0.35 }, { t: 'Note', w: 0.2 }, num('In', 0.14), num('Out', 0.14)],
+    moved(entries, p).map(({ e, x }) => [dayText(x.on), e.label, [x.advance ? 'Advance' : '', x.note].filter(Boolean).join(', '), e.kind === 'income' ? money(x.amount) : '', e.kind === 'expense' ? money(x.amount) : '']), ['Total', '', '', money(c.in), money(c.out)])
 
   const pages = doc.getPages()
-  pages.forEach((p, i) => {
-    page = p
-    p.drawRectangle({ x: M, y: 38, width: IN, height: 0.7, color: C.dim })
-    text('Shaff Edits · ' + monthLabel(month), M, 24, 8.5, font, C.muted)
+  pages.forEach((sheet, i) => {
+    page = sheet
+    sheet.drawRectangle({ x: M, y: 38, width: IN, height: 0.7, color: C.dim })
+    text('Shaff Edits · ' + p.name, M, 24, 8.5, font, C.muted)
     text('Page ' + (i + 1) + ' of ' + pages.length, M, 24, 8.5, font, C.muted, IN, true)
   })
-  save(fileName(month, 'pdf'), await doc.save(), 'application/pdf')
+  return doc.save()
 }
 
 // ---------------------------------------------------------------- ODS
@@ -127,12 +145,12 @@ const xml = (s: string) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\uf
 
 const CRC = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
 /** A zip without compression: all an .ods needs. */
-function zip(files: Array<[string, string]>): Uint8Array {
+function zip(files: Array<[string, string | Uint8Array]>): Uint8Array {
   const enc = new TextEncoder(), parts: Uint8Array[] = [], dir: Uint8Array[] = []
   let at = 0
   const pack = (f: Array<[number, 2 | 4]>) => { const b = new Uint8Array(f.reduce((n, x) => n + x[1], 0)), v = new DataView(b.buffer); let o = 0; f.forEach(([n, w]) => { if (w === 2) v.setUint16(o, n, true); else v.setUint32(o, n, true); o += w }); return b }
   for (const [name, body] of files) {
-    const n = enc.encode(name), d = enc.encode(body)
+    const n = enc.encode(name), d = typeof body === 'string' ? enc.encode(body) : body
     let crc = 0xffffffff
     for (const x of d) crc = CRC[(crc ^ x) & 255] ^ (crc >>> 8)
     crc = (crc ^ 0xffffffff) >>> 0
@@ -151,21 +169,21 @@ function zip(files: Array<[string, string]>): Uint8Array {
 }
 
 type Cell = string | number
-export function odsBytes(entries: Entry[], month: string): Uint8Array {
-  const t = totals(entries, month), s = split(entries, month)
+export function odsBytes(entries: Entry[], p: Period): Uint8Array {
+  const t = totals(entries, p.months), s = split(entries, p.months), c = cash(entries, p.months)
   const cell = (c: Cell, st: string) => typeof c === 'number'
     ? `<table:table-cell table:style-name="${st}n" office:value-type="currency" office:currency="INR" office:value="${c}"><text:p>${xml(money(c))}</text:p></table:table-cell>`
     : `<table:table-cell table:style-name="${st}" office:value-type="string"><text:p>${xml(c)}</text:p></table:table-cell>`
   const row = (cells: Cell[], st = 'b') => `<table:table-row>${cells.map((c) => cell(c, st)).join('')}</table:table-row>`
   const sheet = (name: string, widths: string[], rows: string[]) => `<table:table table:name="${name}">${widths.map((w) => `<table:table-column table:style-name="${w}"/>`).join('')}${rows.join('')}</table:table>`
   const list = (name: string, l: Entry[], total: string) => sheet(name, ['cw', 'cw', 'cw', 'cn', 'cw'],
-    [row(['Name', 'Category', 'Status', 'Amount', 'Notes'], 'h'), ...l.map((e) => row([e.label, e.category, status(e), e.amount, e.notes])), row([total, '', '', sum(l), ''], 't')])
+    [row(['Name', 'Category', 'Status', 'Amount', 'Payments and notes'], 'h'), ...l.map((e) => row([e.label, catName(e.category), status(e), e.amount, [paymentText(e), e.notes].filter(Boolean).join('. ')])), row([total, '', '', sum(l), ''], 't')])
   const body = [
     sheet('Summary', ['cw', 'cn', 'cn', 'cn'], [
-      row(['Shaff Edits: income and expenses', '', '', ''], 'h'), row([monthLabel(month), '', '', ''], 'h'), row(['', '', '', '']),
-      row(['Income', t.income]), row(['Expenses', t.expense]), row([profitWord(t.profit), Math.abs(t.profit)], 't'), row(['Still to receive', t.toReceive]), row(['Still to pay', t.toPay]), row(['', '']),
-      row(['Expenses by category', 'Amount'], 'h'), ...byCategory(entries, month).map((c) => row([c.k, c.v])), row(['Total expenses', t.expense], 't'), row(['', '']),
-      row(['Month by month', 'Income', 'Expenses', 'Profit'], 'h'), ...history(entries, month).map((h) => row([monthLabel(h.month), h.income, h.expense, h.profit])),
+      row(['Shaff Edits: income and expenses', '', '', ''], 'h'), row([p.name, '', '', ''], 'h'), row(['', '', '', '']),
+      row(['Income', t.income]), row(['Expenses', t.expense]), row([profitWord(t.profit), Math.abs(t.profit)], 't'), row(['Still to receive', t.toReceive]), row(['Still to pay', t.toPay]), row(['Came in during this period', c.in]), row(['Went out during this period', c.out]), row(['', '']),
+      row(['Expenses by category', 'Amount'], 'h'), ...byCategory(entries, p.months).map((c) => row([c.k, c.v])), row(['Total expenses', t.expense], 't'), row(['', '']),
+      row(['Month by month', 'Income', 'Expenses', 'Profit'], 'h'), ...monthRows(entries, p).map((h) => row([monthLabel(h.month), h.income, h.expense, h.profit])),
     ]),
     list('Income', s.income, 'Total income'), list('Team pay', s.pay, 'Total team pay'), list('Other expenses', s.other, 'Total other expenses'),
   ].join('')
@@ -177,4 +195,21 @@ export function odsBytes(entries: Entry[], month: string): Uint8Array {
   return zip([['mimetype', type], ['content.xml', content],
     ['META-INF/manifest.xml', `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:version="1.2" manifest:media-type="${type}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/></manifest:manifest>`]])
 }
-export const toOds = (entries: Entry[], month: string) => save(fileName(month, 'ods'), odsBytes(entries, month), 'application/vnd.oasis.opendocument.spreadsheet')
+
+// ---------------------------------------------------------------- one file, or one for every month
+
+const TYPES: Record<Format, string> = { pdf: 'application/pdf', csv: 'text/csv;charset=utf-8', ods: 'application/vnd.oasis.opendocument.spreadsheet' }
+const make = async (f: Format, src: Source, p: Period): Promise<string | Uint8Array> => (f === 'pdf' ? pdf(src, p) : f === 'csv' ? csv(src, p) : odsBytes(src.entries, p))
+
+/** Make the download. `each`: a file for every month that has something in it, together in one zip. */
+export async function toFile(src: Source, p: Period, f: Format, each: boolean): Promise<void> {
+  const months = filled(src.entries, p.months)
+  if (!months.length) throw new Error('There is nothing in these months yet.')
+  if (!each || months.length === 1) {
+    const only = each ? { months, name: monthLabel(months[0]) } : p
+    return saveFile(fileName(only, f), (await make(f, src, only)) as BlobPart, TYPES[f])
+  }
+  const files: Array<[string, string | Uint8Array]> = []
+  for (const m of months) { const one = { months: [m], name: monthLabel(m) }; files.push([fileName(one, f), await make(f, src, one)]) }
+  return saveFile(fileName(p, 'zip'), zip(files) as BlobPart, 'application/zip')
+}

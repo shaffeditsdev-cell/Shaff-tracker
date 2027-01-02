@@ -971,3 +971,8 @@ export async function deleteProposal(id: number) {
   const r = await sb.from('proposals').delete().eq('id', id)
   if (r.error) throw r.error
 }
+
+export function brandTotal(b: BrandBlock): { n: number; price: number | null } {
+  const on = b.items.filter((x) => x.on && x.name.trim())
+  return { n: on.length, price: on.length && on.every((x) => x.price !== null) ? on.reduce((t, x) => t + (x.price || 0), 0) : null }
+}

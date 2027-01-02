@@ -7,7 +7,7 @@ import { listCalendars, type ClientCalendar } from '../calendar'
 import '../styles/clients.css'
 import type { ContentEntry, Task } from '../types'
 import { CPill, DueText, Pill } from './bits'
-import { addClient, blankClient, CLIENT_STATUS, clientKey, clientsMode, deleteClient, hiddenColumnMissing, hiddenHere, hideClient, listClients, saveClient, type Client, type ClientFields } from './clientData'
+import { addClient, BILLING, billingMissing, blankClient, CLIENT_STATUS, clientKey, clientsMode, deleteClient, hiddenColumnMissing, hiddenHere, hideClient, listClients, saveClient, type Client, type ClientFields } from './clientData'
 import { isCleared, whoText, isDone, SERV, toast } from './lib'
 import { listProposals, periodDate, type Proposal } from './proposalData'
 import { ClientDrive } from './Drive'
@@ -132,7 +132,7 @@ export default function Clients() {
     (!fStatus || (fStatus === 'Not saved' ? !r.client : r.client?.status === fStatus)) &&
     (!qq || [r.name, r.client?.contact_person, r.client?.phone, r.client?.email, r.client?.location, r.client?.instagram].join(' ').toLowerCase().includes(qq)))
   const active = rows.filter((r) => r.client?.status === 'Active')
-  const retainer = active.reduce((s, r) => s + (r.client?.monthly_fee || 0), 0)
+  const retainer = active.reduce((s, r) => s + (r.client?.billing === 'Monthly' ? r.client.monthly_fee || 0 : 0), 0)
   const openTasks = rows.reduce((s, r) => s + r.work.tasks.filter((t) => !isDone(t)).length, 0)
 
   return (
@@ -188,7 +188,7 @@ export default function Clients() {
                 <span><b className="num">{nOpen}</b> open task{nOpen === 1 ? '' : 's'}{late > 0 && <em className="late"> · {late} late</em>}</span>
                 <span><b className="num">{r.work.content.length}</b> content</span>
                 <span><b className="num">{r.work.proposals.length}</b> proposal{r.work.proposals.length === 1 ? '' : 's'}</span>
-                {c?.monthly_fee ? <span><b className="num">{inr(c.monthly_fee)}</b>/mo</span> : null}
+                {c?.monthly_fee && c.billing === 'Monthly' ? <span><b className="num">{inr(c.monthly_fee)}</b>/mo</span> : null}
               </div>
             </div>
           )
@@ -264,8 +264,9 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
             <label>Website<input value={f.website} placeholder="company.com" onChange={(e) => up('website', e.target.value)} /></label>
             <label>Location<input value={f.location} placeholder="e.g. Anna Nagar, Chennai" onChange={(e) => up('location', e.target.value)} /></label>
             <label>Client since<input type="date" value={f.start_date || ''} onChange={(e) => up('start_date', e.target.value || null)} /></label>
-            <label>Monthly fee (₹)<input type="number" min={0} step={500} inputMode="numeric" value={f.monthly_fee ?? ''} placeholder="0"
-              onChange={(e) => up('monthly_fee', e.target.value === '' ? null : Math.max(0, Number(e.target.value)))} /></label>
+            {!billingMissing() && <label>Type of client<select value={f.billing} onChange={(e) => up('billing', e.target.value)}>{BILLING.map((s) => <option key={s}>{s}</option>)}</select></label>}
+            {f.billing === 'Monthly' && <label>Monthly fee (₹)<input type="number" min={0} step={500} inputMode="numeric" value={f.monthly_fee ?? ''} placeholder="0"
+              onChange={(e) => up('monthly_fee', e.target.value === '' ? null : Math.max(0, Number(e.target.value)))} /></label>}
           </div>
           <div className="cl-svc-pick" role="group" aria-label="Services">
             <span>Services</span>
@@ -312,7 +313,7 @@ function Editor({ isNew = false, start, row, onBack, onSave, onDelete }: {
           <section className="panel">
             <h2>Proposals <span className="sub">{work.proposals.length}</span></h2>
             {work.proposals.length ? <div className="cl-rows">{work.proposals.map((p) => (
-              <button key={p.id} className="cl-row" onClick={() => { set({ tab: 'proposals', propId: p.id, cliId: null }, true); window.scrollTo(0, 0) }}>
+              <button key={p.id} className="cl-row" onClick={() => { set({ tab: 'proposals', propId: p.id, inv: '', cliId: null }, true); window.scrollTo(0, 0) }}>
                 <span className="cl-row-t"><b>{p.client}</b><span className="sub">{p.data.periodFrom ? periodDate(p.data.periodFrom) + ' – ' + periodDate(p.data.periodTo) : 'No period set'}</span></span>
                 <span className="sub">Open →</span>
               </button>

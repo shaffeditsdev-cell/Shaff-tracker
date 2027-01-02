@@ -86,6 +86,19 @@ Team > Activity shows, for each member, when they signed in and out today, how l
 
 Content is shared with the whole team in the database. Everyone approved can read it and copy text; only the **Content Manager** (and the Founder and Developer) can add, edit, move to copywriting or delete. Run `supabase/07_content.sql` once. Anything saved in a browser before that is moved into the database automatically the first time the Content Manager (or Founder/Developer) opens the app there.
 
+## Invoices from proposals
+
+Each proposal has **Pro forma invoice** and **Final invoice** (on its card and in the editor). Both fill in from the option the client picked and the payment split on the last page. All of them are listed under Proposals > **Invoices** (`/proposals/invoices`), for the same people who see Proposals.
+
+- **One bill, one row:** a pro forma takes its part payments, and **Make final invoice** confirms the price and turns the same row into the final invoice with those payments on it. The pro forma is kept as it was.
+- **Pay now** on the PDF is the part being asked for (50% advance, then 25%...), worked out from what was already received.
+- **Months:** monthly work is billed for 1 to 12 months at a time; **Bill the month after** starts the next one.
+- **Editing:** the proposal, the pro forma and the final invoice can all be edited at any time. Editing a proposal never changes its invoices by itself: the invoice shows what changed and asks.
+- **Numbers:** `SE-PI-2027-001` and `SE-INV-2027-001`. Invoices can be cancelled, never deleted, so no number is used twice. They stay when their proposal is deleted.
+- Payments typed here are not added to Business.
+
+Setup: run `supabase/45_proposal_invoices.sql` once (after `12_proposals.sql`).
+
 ## Client calendars (owner only)
 
 **Client calendar** in the side rail (`/client-calendar`) belongs to **hi@shaffedits.com** alone. No other account sees it in the menu, and opening the address as anyone else lands on Overview. The database enforces this too (`supabase/11_client_calendar.sql`): every other Founder, the Developer, the Content Manager, members and visitors who aren't signed in get no calendars back, and any change they try is refused. The check reads the email from the account itself and from the sign-in token, and needs a confirmed email and an approved owner profile.

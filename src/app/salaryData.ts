@@ -1,5 +1,6 @@
-// Salary (hi@shaffedits.com only): who is paid what, and every month's income and expenses.
-// Saved in the database only (supabase/41_salary.sql), never in the browser.
+// Business money (hi@shaffedits.com only): who is paid what, what every client pays, and every month's income
+// and expenses with each payment. One list of entries feeds every screen and download, so they always agree.
+// Saved in the database only (supabase/41_salary.sql, then 44_money_in_one_place.sql), never in the browser.
 import { sb } from '../supa'
 import type { Client } from './clientData'
 
@@ -17,7 +18,12 @@ export const OTHER_CATS: Array<[string, string]> = [
   ['Travel allowance', 'Fuel, cabs, tickets'], ['Food allowance', 'Team and shoot meals'], ['Equipment', 'Cameras, lights, computers'], ['Other expenses', 'Anything else'],
 ]
 export const EXPENSE_CATS = [...PAY_CATS, ...OTHER_CATS.map(([k]) => k)]
-export const INCOME_CATS = ['Client retainers', 'One-off projects', 'Other income']
+export const INCOME_CATS = ['Client retainers', 'On and off work', 'One-off projects', 'Other income']
+/** How income categories are shown. */
+const CAT_NAMES: Record<string, string> = { 'Client retainers': 'Monthly clients', 'On and off work': 'On and off clients', 'One-off projects': 'One-time work' }
+export const catName = (c: string) => CAT_NAMES[c] || c
+/** Category of new work for a client. A monthly client's fee adds itself, so anything added by hand is extra, one-time work. */
+export const workCategory = (billing: string) => (billing === 'On and off' ? INCOME_CATS[1] : INCOME_CATS[2])
 
 export interface Person {
   id: number
@@ -33,6 +39,9 @@ export interface Person {
 }
 export type PersonFields = Omit<Person, 'id'>
 
+/** Money that really moved: a full payment, a part payment or an advance. */
+export interface Payment { on: string; amount: number; note: string; advance: boolean }
+
 export interface Entry {
   id: number
   /** yyyy-mm-01 */
@@ -43,8 +52,12 @@ export interface Entry {
   amount: number
   person_id: number | null
   client_id: number | null
-  /** yyyy-mm-dd, or null while still to pay or receive */
+  /** What has been paid or received so far. */
+  payments: Payment[]
+  /** The day it was settled in full, worked out from the payments; null while anything is left. */
   paid_on: string | null
+  /** Added by itself from a salary or a monthly fee, and follows it until it is settled or changed by hand. */
+  auto: boolean
   repeats: boolean
   source_key: string | null
   notes: string
@@ -53,7 +66,7 @@ export type EntryFields = Omit<Entry, 'id'>
 
 export const blankPerson = (): PersonFields => ({ profile_id: null, name: '', kind: 'Freelancer', monthly_pay: null, start_month: null, active: true, notes: '' })
 export const blankEntry = (month: string, kind: Entry['kind']): EntryFields =>
-  ({ month, kind, category: kind === 'income' ? INCOME_CATS[1] : 'Shoot expenses', label: '', amount: 0, person_id: null, client_id: null, paid_on: null, repeats: false, source_key: null, notes: '' })
+  ({ month, kind, category: kind === 'income' ? INCOME_CATS[1] : 'Shoot expenses', label: '', amount: 0, person_id: null, client_id: null, payments: [], paid_on: null, auto: false, repeats: false, source_key: null, notes: '' })
 
 // ---- months (yyyy-mm-01) ----
 export const monthOf = (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-01'
@@ -66,77 +79,140 @@ export function monthLabel(m: string, short = false): string {
   return new Date(y, mo - 1, 1).toLocaleDateString('en-IN', { month: short ? 'short' : 'long', year: 'numeric' })
 }
 
-/** The month Salary opens on when it is reached from Business. */
-export const jump = { month: '' }
+// ---- payments ----
+const round = (n: number) => Math.round(n * 100) / 100
+export const paidOf = (e: Pick<Entry, 'payments'>) => round(e.payments.reduce((n, p) => n + p.amount, 0))
+export const leftOf = (e: Pick<Entry, 'payments' | 'amount'>) => round(Math.max(0, e.amount - paidOf(e)))
+export const advanceOf = (e: Pick<Entry, 'payments'>) => round(e.payments.reduce((n, p) => n + (p.advance ? p.amount : 0), 0))
+/** Left out of a month on purpose: kept at 0 so it is not added again by itself. */
+export const skipped = (e: Entry) => e.amount === 0 && !!e.source_key
 
 // ---- totals ----
+/** One month, or every month of a period. */
+export type Span = string | string[]
+const within = (m: Span) => { const s = new Set(typeof m === 'string' ? [m] : m); return (e: Entry) => s.has(e.month) }
 export interface Totals { income: number; expense: number; profit: number; pay: number; toPay: number; toReceive: number }
-const isPay = (e: Entry) => e.kind === 'expense' && PAY_CATS.includes(e.category)
-/** Money in, pay and other expenses of one month, biggest first. */
-export function split(entries: Entry[], month: string) {
-  const list = entries.filter((e) => e.month === month).sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label))
+export const isPay = (e: Entry) => e.kind === 'expense' && PAY_CATS.includes(e.category)
+/** Money in, team pay and other expenses, biggest first. */
+export function split(entries: Entry[], m: Span) {
+  const list = entries.filter(within(m)).sort((a, b) => b.amount - a.amount || a.label.localeCompare(b.label))
   return { income: list.filter((e) => e.kind === 'income'), pay: list.filter(isPay), other: list.filter((e) => e.kind === 'expense' && !isPay(e)) }
 }
-export const sum = (list: Entry[]) => Math.round(list.reduce((n, e) => n + e.amount, 0) * 100) / 100
-export function totals(entries: Entry[], month: string): Totals {
-  const { income, pay, other } = split(entries, month)
+export const sum = (list: Entry[]) => round(list.reduce((n, e) => n + e.amount, 0))
+export const sumLeft = (list: Entry[]) => round(list.reduce((n, e) => n + leftOf(e), 0))
+export function totals(entries: Entry[], m: Span): Totals {
+  const { income, pay, other } = split(entries, m)
   const out = [...pay, ...other]
-  return {
-    income: sum(income), expense: sum(out), profit: Math.round((sum(income) - sum(out)) * 100) / 100, pay: sum(pay),
-    toPay: sum(out.filter((e) => !e.paid_on)), toReceive: sum(income.filter((e) => !e.paid_on)),
-  }
+  return { income: sum(income), expense: sum(out), profit: round(sum(income) - sum(out)), pay: sum(pay), toPay: sumLeft(out), toReceive: sumLeft(income) }
 }
-/** Expenses of one month by category, biggest first. */
-export function byCategory(entries: Entry[], month: string): Array<{ k: string; v: number }> {
-  const m = new Map<string, number>()
-  entries.forEach((e) => { if (e.month === month && e.kind === 'expense') m.set(e.category, (m.get(e.category) || 0) + e.amount) })
-  return [...m].map(([k, v]) => ({ k, v })).filter((r) => r.v > 0).sort((a, b) => b.v - a.v)
+/** Money that really came in and went out in these months, by payment date, whatever month it was for. */
+export function cash(entries: Entry[], m: Span) {
+  const s = new Set(typeof m === 'string' ? [m] : m)
+  const t = { in: 0, out: 0 }
+  for (const e of entries) for (const p of e.payments) if (s.has(p.on.slice(0, 7) + '-01')) t[e.kind === 'income' ? 'in' : 'out'] += p.amount
+  return { in: round(t.in), out: round(t.out) }
 }
+function group(entries: Entry[], m: Span, kind: Entry['kind'], by: (e: Entry) => string): Array<{ k: string; v: number }> {
+  const g = new Map<string, number>()
+  entries.filter(within(m)).forEach((e) => { if (e.kind === kind) g.set(by(e), (g.get(by(e)) || 0) + e.amount) })
+  return [...g].map(([k, v]) => ({ k, v: round(v) })).filter((r) => r.v > 0).sort((a, b) => b.v - a.v)
+}
+/** Expenses by category, biggest first. */
+export const byCategory = (entries: Entry[], m: Span) => group(entries, m, 'expense', (e) => e.category)
+/** Income by client (or by name where no client is set), biggest first. */
+export const bySource = (entries: Entry[], m: Span, clients: Client[]) => group(entries, m, 'income', (e) => clients.find((c) => c.id === e.client_id)?.name || e.label)
 /** Up to 12 months ending with this one, newest first; months with nothing in them are left out. */
 export function history(entries: Entry[], month: string) {
   return Array.from({ length: 12 }, (_, i) => addMonths(month, -i)).filter((m) => entries.some((e) => e.month === m)).map((m) => ({ month: m, ...totals(entries, m) }))
 }
 
-/** What "Fill in" adds to a month: pay for everyone active, active clients' retainers, and the
- *  repeating items of the last month before it. Anything already there is left alone. */
+// ---- what adds itself ----
+const clientRow = (month: string, c: Client): EntryFields => ({ ...blankEntry(month, 'income'), category: INCOME_CATS[0], label: c.name, amount: c.monthly_fee || 0, client_id: c.id, source_key: 'client:' + c.id, auto: true })
+const payRow = (month: string, p: Person): EntryFields => ({ ...blankEntry(month, 'expense'), category: payCategory(p.kind), label: p.name, amount: p.monthly_pay || 0, person_id: p.id, source_key: 'pay:' + p.id, auto: true })
+/** Salaries and monthly fees due in a month. */
+function regular(month: string, people: Person[], clients: Client[]): EntryFields[] {
+  return [
+    ...clients.filter((c) => !c.hidden && c.status === 'Active' && c.billing === 'Monthly' && !!c.monthly_fee && !(c.start_date && c.start_date.slice(0, 7) > month.slice(0, 7))).map((c) => clientRow(month, c)),
+    ...people.filter((p) => p.active && !!p.monthly_pay && !(p.start_month && p.start_month > month)).map((p) => payRow(month, p)),
+  ]
+}
+const same = (a: Entry | EntryFields) => a.kind + '|' + a.category + '|' + a.label.trim().toLowerCase()
+/** What a month does not have yet: salaries, monthly fees, and bills that repeat (rent, software). */
 export function missing(month: string, entries: Entry[], people: Person[], clients: Client[]): EntryFields[] {
   const here = entries.filter((e) => e.month === month)
   const keys = new Set(here.map((e) => e.source_key).filter(Boolean))
-  const out: EntryFields[] = []
-  for (const c of clients) {
-    const key = 'client:' + c.id
-    if (c.hidden || c.status !== 'Active' || !c.monthly_fee || (c.start_date && c.start_date.slice(0, 7) > month.slice(0, 7)) || keys.has(key)) continue
-    out.push({ ...blankEntry(month, 'income'), category: INCOME_CATS[0], label: c.name, amount: c.monthly_fee, client_id: c.id, source_key: key })
-  }
-  for (const p of people) {
-    const key = 'pay:' + p.id
-    if (!p.active || !p.monthly_pay || (p.start_month && p.start_month > month) || keys.has(key)) continue
-    out.push({ ...blankEntry(month, 'expense'), category: payCategory(p.kind), label: p.name, amount: p.monthly_pay, person_id: p.id, source_key: key })
-  }
-  const before = entries.filter((e) => e.month < month).reduce((m, e) => (e.month > m ? e.month : m), '')
-  const same = (a: Entry | EntryFields) => a.kind + '|' + a.category + '|' + a.label.trim().toLowerCase()
+  const out = regular(month, people, clients).filter((r) => !keys.has(r.source_key))
   const have = new Set(here.map(same))
-  for (const e of entries) {
-    if (e.month !== before || !e.repeats || have.has(same(e))) continue
-    have.add(same(e))
-    const { id: _id, ...f } = e // eslint-disable-line @typescript-eslint/no-unused-vars
-    out.push({ ...f, month, paid_on: null, source_key: ('repeat:' + same(e)).slice(0, 400) })
+  // The newest earlier one decides: still repeating, or stopped. A month that was skipped keeps the amount before it.
+  const past = entries.filter((e) => e.month < month && !/^(pay|client):/.test(e.source_key || '')).sort((a, b) => (a.month < b.month ? 1 : a.month > b.month ? -1 : b.id - a.id))
+  for (const e of past) {
+    const k = same(e)
+    if (have.has(k)) continue
+    have.add(k)
+    const last = past.find((x) => same(x) === k && x.amount > 0)
+    if (!e.repeats || !last) continue
+    out.push({ ...blankEntry(month, e.kind), category: last.category, label: last.label, amount: last.amount, person_id: last.person_id, client_id: last.client_id, repeats: true, notes: last.notes, source_key: ('repeat:' + k).slice(0, 400) })
   }
+  return out
+}
+/** What to add, change and take out so that this month matches today's salaries, clients and repeating bills.
+ *  Rows that are settled or were changed by hand are never touched. */
+export function plan(month: string, entries: Entry[], people: Person[], clients: Client[]) {
+  const want = new Map(regular(month, people, clients).map((r) => [r.source_key, r]))
+  const change: Array<{ id: number; f: EntryFields }> = [], drop: number[] = []
+  for (const e of entries) {
+    if (e.month !== month || !e.auto || (e.payments.length && !leftOf(e))) continue
+    const w = want.get(e.source_key)
+    if (!w) { if (!e.payments.length) drop.push(e.id) }
+    else if ((w.amount !== e.amount && w.amount >= paidOf(e)) || w.category !== e.category || w.label !== e.label) change.push({ id: e.id, f: { ...fields(e), amount: Math.max(w.amount, paidOf(e)), category: w.category, label: w.label } })
+  }
+  return { add: missing(month, entries, people, clients), change, drop }
+}
+const fields = (e: Entry): EntryFields => { const { id: _id, ...f } = e; return f } // eslint-disable-line @typescript-eslint/no-unused-vars
+
+/** Put a payment on a month's salary or monthly fee and, when it is more than what is left, on the months after it.
+ *  `parts` takes an advance back in that many equal parts. Returns the rows to write (with their new payments). */
+export function spread(entries: Entry[], who: { person: Person } | { client: Client }, month: string, pay: Payment, parts = 1): EntryFields[] {
+  const row = (m: string) => ('person' in who ? payRow(m, who.person) : clientRow(m, who.client))
+  const out: EntryFields[] = []
+  const each = parts > 1 ? Math.ceil(pay.amount / parts) : pay.amount
+  let rest = pay.amount
+  for (let i = 0; rest > 0 && i < 36; i++) {
+    const m = addMonths(month, i), blank = row(m)
+    const at = entries.find((e) => e.month === m && e.source_key === blank.source_key)
+    const r = at ? fields(at) : blank
+    const put = round(Math.min(rest, each, leftOf(r)))
+    if (put <= 0) continue
+    out.push({ ...r, payments: [...r.payments, { ...pay, amount: put }] })
+    rest = round(rest - put)
+  }
+  if (rest > 0) throw new Error('That is more than three years of this amount. Check the number.')
   return out
 }
 
 // ---- database ----
-/** The tables are not there yet: 41_salary.sql has not been run. */
+/** The tables or columns are not there yet: 41_salary.sql or 44_money_in_one_place.sql has not been run. */
 export class NotSetUp extends Error {}
 const fail = (e: unknown): never => {
   const x = e as { code?: string; message?: string }
-  if (x.code === '42P01' || x.code === 'PGRST205' || /relation .* does not exist|could not find the table/i.test(x.message || '')) throw new NotSetUp('Salary is not set up yet.')
+  if (x.code === '42P01' || x.code === 'PGRST205' || x.code === '42703' || x.code === 'PGRST204' || /relation .* does not exist|could not find the table/i.test(x.message || '')) throw new NotSetUp('Business money is not set up yet.')
   throw new Error(x.message || 'Something went wrong.')
 }
 const PF: string = 'id, profile_id, name, kind, monthly_pay, start_month, active, notes'
-const EF: string = 'id, month, kind, category, label, amount, person_id, client_id, paid_on, repeats, source_key, notes'
+const EF: string = 'id, month, kind, category, label, amount, person_id, client_id, payments, paid_on, auto, repeats, source_key, notes'
 const fixP = (p: Person): Person => ({ ...p, monthly_pay: p.monthly_pay === null || p.monthly_pay === undefined ? null : Number(p.monthly_pay) })
-const fixE = (e: Entry): Entry => ({ ...e, amount: Number(e.amount) })
+const fixE = (e: Entry): Entry => {
+  const amount = Number(e.amount)
+  const payments = (Array.isArray(e.payments) ? e.payments : []).map((p) => ({ on: String(p.on), amount: Number(p.amount) || 0, note: p.note || '', advance: !!p.advance }))
+  // Marked paid before payments were kept one by one.
+  if (!payments.length && e.paid_on && amount) payments.push({ on: e.paid_on, amount, note: '', advance: false })
+  return { ...e, amount, auto: !!e.auto, payments }
+}
+/** The row as it is written: paid_on always follows the payments. */
+const toRow = (f: EntryFields): EntryFields => {
+  const payments = [...f.payments].sort((a, b) => a.on.localeCompare(b.on))
+  return { ...pick(f, blankEntry(f.month, f.kind)), label: f.label.trim(), payments, paid_on: payments.length && !leftOf(f) ? payments[payments.length - 1].on : null }
+}
 
 export async function listPeople(): Promise<Person[]> {
   const r = await sb.from('salary_people').select(PF).order('name')
@@ -164,17 +240,26 @@ export async function savePerson(id: number | null, f: PersonFields): Promise<Pe
   return fixP(r.data as unknown as Person)
 }
 export async function saveEntry(id: number | null, f: EntryFields): Promise<Entry> {
-  const row = { ...pick(f, blankEntry(f.month, f.kind)), label: f.label.trim() }
+  const row = toRow(f)
   const r = id === null ? await sb.from('money_entries').insert(row).select(EF).single() : await sb.from('money_entries').update(row).eq('id', id).select(EF).single()
   if (r.error) fail(r.error)
   if (!r.data) throw new Error('Not allowed')
   return fixE(r.data as unknown as Entry)
 }
+/** Add rows that come from a salary, a fee or a repeating bill; one that is already there is left alone. */
 export async function addEntries(rows: EntryFields[]): Promise<void> {
-  const r = await sb.from('money_entries').insert(rows)
+  if (!rows.length) return
+  const r = await sb.from('money_entries').upsert(rows.map(toRow), { onConflict: 'month,source_key', ignoreDuplicates: true })
+  if (r.error) fail(r.error)
+}
+/** Write salary or fee rows with their payments, all of them or none. */
+export async function putEntries(rows: EntryFields[]): Promise<void> {
+  const r = await sb.from('money_entries').upsert(rows.map(toRow), { onConflict: 'month,source_key' })
   if (r.error) fail(r.error)
 }
 export async function removeRow(table: 'salary_people' | 'money_entries', id: number): Promise<void> {
   const r = await sb.from(table).delete().eq('id', id)
   if (r.error) fail(r.error)
 }
+/** Months of a period that have something in them. */
+export const filled = (entries: Entry[], months: string[]) => months.filter((m) => entries.some((e) => e.month === m || e.payments.some((x) => x.on.slice(0, 7) === m.slice(0, 7))))
