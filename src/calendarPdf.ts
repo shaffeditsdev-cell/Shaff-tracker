@@ -29,9 +29,8 @@ function rule(g: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y
 }
 
 /** Break text to the column width; words longer than a line are cut. */
-function wrap(g: CanvasRenderingContext2D, text: string, font: string, color: string, h: number): Line[] {
+function wrap(g: CanvasRenderingContext2D, text: string, font: string, color: string, h: number, max = COL - PAD * 2): Line[] {
   g.font = font
-  const max = COL - PAD * 2
   const out: Line[] = []
   for (const para of text.split('\n')) {
     let line = ''
@@ -56,6 +55,7 @@ function cellLines(g: CanvasRenderingContext2D, it: CalItem): Line[] {
   if (it.post_date) out.push(...wrap(g, dayLabel(it.post_date), `500 9px ${BODY}`, LIME, 12))
   if (it.caption) out.push(...wrap(g, it.caption, `400 8.5px ${BODY}`, '#e6e6e6', 11))
   if (it.notes) out.push(...wrap(g, it.notes, `400 8.5px ${BODY}`, '#c4c4c4', 11))
+  if (it.copy) out.push(...wrap(g, 'Full copy follows', `500 8px ${BODY}`, LIME, 11))
   out.push(...wrap(g, it.status, `500 7.5px ${BODY}`, MUTED, 11))
   return out
 }
@@ -103,14 +103,21 @@ function tableHead(g: CanvasRenderingContext2D, label: string, y: number) {
   return y + 42
 }
 
-/** One or more A4 pages per month (long descriptions carry over to the next page). */
-export async function drawCalendarPages(data: SharedCalendar): Promise<string[]> {
+/** One post's copy across the full page width, with its empty lines. */
+function copyLines(g: CanvasRenderingContext2D, text: string): Line[] {
+  const font = `400 11px ${BODY}`
+  return text.replace(/\n{3,}/g, '\n\n').split('\n').flatMap((p) => (p.trim() ? wrap(g, p, font, '#e6e6e6', 15.5, W - M * 2) : [{ text: '', font, color: '#fff', h: 8 }]))
+}
+
+/** One or more A4 pages per month (long descriptions carry over to the next page), then the full copy of that month's posts.
+ *  only: just that month number. */
+export async function drawCalendarPages(data: SharedCalendar, only = 0): Promise<string[]> {
   await Promise.all(['400 10px "DM Sans"', '500 10px "DM Sans"', '700 10px "DM Sans"', '700 20px Sora']
     .map((f) => document.fonts.load(f).catch(() => [])))
   const pages: string[] = []
   // Each finished page is kept as a JPEG and its canvas freed, so phones don't run out of memory.
   const finish = (c: HTMLCanvasElement) => { pages.push(c.toDataURL('image/jpeg', 0.93)); c.width = c.height = 0 }
-  for (const month of monthNos(data.months)) {
+  for (const month of monthNos(data.months).filter((m) => !only || m === only)) {
     const label = monthName(data.start_month, month)
     let { canvas, g } = newPage(data.client_name)
     let top = tableHead(g, label, heading(g, data.months || 3))
@@ -150,6 +157,33 @@ export async function drawCalendarPages(data: SharedCalendar): Promise<string[]>
         if (cells.some((c) => c.length)) nextPage()
       } while (cells.some((c) => c.length))
     }
+    // The copy, post by post, for the client to read and approve.
+    const written = weeks.flat().filter((i) => i.copy).sort((a, b) => a.week_no - b.week_no || (a.post_date || '9').localeCompare(b.post_date || '9') || a.slot - b.slot)
+    const copyPage = (more: boolean) => {
+      finish(canvas)
+      ;({ canvas, g } = newPage(data.client_name))
+      write(g, (label + ' · Copy' + (more ? ' (continued)' : '')).toUpperCase(), M, M + 14, `700 9px ${BODY}`, MUTED)
+      y = M + 36
+    }
+    written.forEach((it, n) => {
+      if (!n) copyPage(false)
+      const head = wrap(g, it.title || 'Untitled post', `700 17px ${BODY}`, '#fff', 22, W - M * 2)
+      const body = copyLines(g, it.copy!)
+      const headH = 15 + head.reduce((t, l) => t + l.h, 0) + 6, all = headH + body.reduce((t, l) => t + l.h, 0)
+      // Starts on a new page when it does not fit here but would there, or when only a few lines would.
+      if (n && y + Math.min(all, all <= BOTTOM - M - 36 ? all : headH + 90) > BOTTOM) copyPage(true)
+      write(g, [it.content_type, 'W' + it.week_no, it.post_date ? dayLabel(it.post_date) : ''].filter(Boolean).join('  ·  ').toUpperCase(), M, y, `500 8.5px ${BODY}`, LIME)
+      y += 15
+      for (const l of head) { write(g, l.text, M, y, l.font, l.color); y += l.h }
+      y += 6
+      for (const l of body) {
+        if (y + l.h > BOTTOM) copyPage(true)
+        write(g, l.text, M, y, l.font, l.color); y += l.h
+      }
+      y += 16
+      if (n < written.length - 1 && y < BOTTOM) rule(g, M, y, W - M, y)
+      y += 18
+    })
     finish(canvas)
   }
   return pages

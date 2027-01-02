@@ -145,13 +145,25 @@ export let tasksHaveTeam = true
 export let tasksHaveDelivery = true
 /** False until supabase/36_share_to_calendar.sql connects tasks to the client calendars. */
 export let tasksHaveShare = true
-/** False until supabase/43_clear_completed.sql deletes completed tasks after one month. */
+/** False until supabase/43_clear_completed.sql keeps the time a task was completed. */
 export let tasksHaveClear = true
+/** Reads a whole list: the database hands out 1,000 rows at a time, and completed work is never removed. */
+async function everyRow<R extends { id: number }>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }>) {
+  const all = new Map<number, R>() // by id: a row added meanwhile can show up on two pages
+  for (let at = 0; ; at += 1000) {
+    const r = await page(at, at + 999)
+    if (r.error) return { data: null, error: r.error }
+    const rows = (r.data as R[]) || []
+    for (const x of rows) all.set(x.id, x)
+    if (rows.length < 1000) return { data: [...all.values()], error: null }
+  }
+}
+
 export async function listTasks(): Promise<TaskRow[]> {
   for (;;) {
     const extra: string = (tasksHaveTime ? ', due_time, reminder_minutes' : '') + (tasksHaveStage ? ', stage, content_id' : '') + (tasksHaveLabel ? ', label' : '') + (tasksHaveTeam ? ', co_owner_ids, co_roles' : '') + (tasksHaveDelivery ? ', delivery' : '') + (tasksHaveShare ? ', format, shared_at' : '') + (tasksHaveClear ? ', completed_at' : '')
-    const r = await sb.from('tasks').select(TASK_FIELDS + extra).order('created_at', { ascending: false })
-    if (!r.error) return (r.data as unknown as TaskRow[]) || []
+    const r = await everyRow<TaskRow>((a, b) => sb.from('tasks').select(TASK_FIELDS + extra).order('created_at', { ascending: false }).order('id', { ascending: false }).range(a, b))
+    if (!r.error) return r.data
     // Judge by what this request asked for: another load running at the same time may already have switched the flag off.
     if (extra.includes('completed_at') && /completed_at/i.test(r.error.message)) { tasksHaveClear = false; continue }
     if (extra.includes('shared_at') && /shared_at|tasks\.format/i.test(r.error.message)) { tasksHaveShare = false; continue }
@@ -165,7 +177,9 @@ export async function listTasks(): Promise<TaskRow[]> {
 }
 
 export async function listComments(): Promise<CommentRow[]> {
-  return (must(await sb.from('task_comments').select(COMMENT_FIELDS).order('created_at', { ascending: true })) as CommentRow[]) || []
+  const r = await everyRow<CommentRow>((a, b) => sb.from('task_comments').select(COMMENT_FIELDS).order('created_at', { ascending: true }).order('id').range(a, b))
+  if (r.error) throw r.error
+  return r.data
 }
 
 export async function createTask(row: Partial<TaskRow>): Promise<TaskRow> {
@@ -349,13 +363,16 @@ export interface ContentRow {
 export let contentHasWeek = false
 const CONTENT_FIELDS = 'id, kind, title, client, format, platform, author, publish_date, status, body, links, idea_id, created_at'
 export async function listContent(): Promise<ContentRow[]> {
-  const w = await sb.from('content_entries').select(CONTENT_FIELDS + ', label, calendar_week, calendar_month').order('created_at', { ascending: false })
+  const read = (fields: string) => everyRow<ContentRow>((a, b) => sb.from('content_entries').select(fields).order('created_at', { ascending: false }).order('id', { ascending: false }).range(a, b))
+  const w = await read(CONTENT_FIELDS + ', label, calendar_week, calendar_month')
   contentHasWeek = !w.error
-  if (!w.error) return ((w.data as unknown) as ContentRow[]) || []
+  if (!w.error) return w.data
   // With the colour label once 21_content_label.sql has added it; without it until then.
-  const r = await sb.from('content_entries').select(CONTENT_FIELDS + ', label').order('created_at', { ascending: false })
-  if (!r.error) return ((r.data as unknown) as ContentRow[]) || []
-  return (must(await sb.from('content_entries').select(CONTENT_FIELDS).order('created_at', { ascending: false })) as ContentRow[]) || []
+  const r = await read(CONTENT_FIELDS + ', label')
+  if (!r.error) return r.data
+  const last = await read(CONTENT_FIELDS)
+  if (last.error) throw last.error
+  return last.data
 }
 export async function createContent(row: Omit<ContentRow, 'id'>): Promise<ContentRow> {
   const { label, ...rest } = row // a new entry has no label yet ('' is the database default)

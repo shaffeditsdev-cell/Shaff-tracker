@@ -8,10 +8,11 @@ import { ClientInput, SavedFlash } from './bits'
 import { clientKey } from './clientData'
 import { codeMonth, isAutoTitle } from './contentCode'
 import * as api from '../supa'
-import { burstAt, cheer, COPY_DONE, CSTAT, fmtD, FORMATS, IDEA_DONE, iso, ISTAT, labelColor, LABELS, labelText, PLAT, TEMPLATE, toast, words } from './lib'
+import { burstAt, cheer, COPY_DONE, CSTAT, fmtD, FORMATS, IDEA_DONE, IDEA_OK, IDEAS_MARK, isFinalCopy, iso, ISTAT, labelColor, LABELS, labelText, PLAT, SERV, TEMPLATE, toast, words } from './lib'
 import { DriveAttachments } from './Drive'
 import { labelFor, stdOf } from './items'
 import { NO_CLIENT } from './nav'
+import StagePick, { useSwitch } from './StagePick'
 import { useClients, useStore } from './store'
 import '../styles/clients.css'
 
@@ -40,7 +41,9 @@ function ContentEditor({ c }: { c: ContentEntry }) {
   const post = isI ? copyOf : c // the copy whose post is on the calendar
   const [placing, setPlacing] = useState(false)
   const placeRef = useRef<number | undefined>(undefined)
-  useEffect(() => () => clearTimeout(placeRef.current), [])
+  /** A date typed just before leaving still reaches the calendar. */
+  const pending = useRef<(() => void) | null>(null)
+  useEffect(() => () => { clearTimeout(placeRef.current); pending.current?.() }, [])
   /** The week it goes to when nobody chose one: the publish date's, or this week. */
   const autoWeek = c.week || weekOf(c.date || iso(0))
   /** Put a copy on the calendar; says where it went, or why it could not. */
@@ -56,8 +59,17 @@ function ContentEditor({ c }: { c: ContentEntry }) {
   function setDate(v: string) {
     setCField('date', v)
     clearTimeout(placeRef.current)
+    pending.current = null
     if (isI || !c.calMonth || v < '2020') return
-    placeRef.current = window.setTimeout(async () => toast(await place(c.id, weekOf(v), v)), 900)
+    const move = async () => { pending.current = null; toast(await place(c.id, weekOf(v), v)) }
+    pending.current = move
+    placeRef.current = window.setTimeout(move, 900)
+  }
+  /** Final copy is always on its client's calendar: once approved, it goes there by itself. */
+  async function toCalendar(status: string, said: string) {
+    if (isI || !isFinalCopy(status) || c.calMonth || !canEditC || !c.client.trim() || !c.title.trim() || !api.contentHasWeek) return
+    const where = await place(c.id, autoWeek, c.date)
+    if (where) toast(said + ' ' + where)
   }
   async function openCalendar() {
     if (!post?.calMonth) return
@@ -74,19 +86,26 @@ function ContentEditor({ c }: { c: ContentEntry }) {
     } catch { toast('Could not open the calendar. Check your connection and try again.') }
   }
 
+  /** Only approved ideas move to copywriting. */
+  const approved = c.status === IDEA_OK
+  // A new one is still a task of any service; once added, it stays what it is.
+  const draft = isNew && !copyOf && !c.ideaId
+  const [switching, switchTo] = useSwitch()
+
   /** Make the copy entry for this idea and mark the idea as moved. author '' = nobody assigned yet. */
   async function makeCopy(author: string) {
-    const draft: Omit<ContentEntry, 'id'> = {
+    const entry: Omit<ContentEntry, 'id'> = {
       kind: 'copy', title: c.title, client: c.client, format: c.format, platform: c.platform, author, date: c.date,
-      status: CSTAT[0], body: TEMPLATE[c.format] + (c.body ? '\n\n--- Finalized ideas ---\n' + c.body : ''), links: c.links.slice(), ideaId: c.id, label: '',
+      status: CSTAT[0], body: TEMPLATE[c.format] + (c.body ? '\n\n' + IDEAS_MARK + '\n' + c.body : ''), links: c.links.slice(), ideaId: c.id, label: '',
     }
-    const cp = await createC(draft)
+    const cp = await createC(entry)
     patchC(c.id, { status: IDEA_DONE })
     return { cp, where: api.contentHasWeek ? ' ' + (await place(cp.id, autoWeek, c.date)) : '' }
   }
 
   /** Finalizing an idea moves it to copywriting straight away; then the editor asks who writes it. */
   async function finalize(el: HTMLElement) {
+    if (!approved && c.status !== IDEA_DONE) { toast('Only an approved ideation can be completed. Set its status to Approved first.'); return }
     if (copyOf) { setCField('status', IDEA_DONE); toast('Finalized. Its copywriting is already open.'); return }
     setCField('status', IDEA_DONE)
     if (!canEditC) { burstAt(el); toast('Ideation finalized. The content team can open its copywriting now.'); return }
@@ -107,7 +126,7 @@ function ContentEditor({ c }: { c: ContentEntry }) {
     const ends = name === 'Completed' || name === 'Deliverables'
     if (ends && !done) {
       if (isI) finalize(el)
-      else { setCField('status', COPY_DONE); toast(cheer(COPY_DONE, c.author)); burstAt(el) }
+      else { setCField('status', COPY_DONE); toast(cheer(COPY_DONE, c.author)); burstAt(el); toCalendar(COPY_DONE, 'Completed.') }
     } else if (!isI && name === 'Work in progress' && c.status !== CSTAT[1]) setCField('status', CSTAT[1])
     else if (!ends && done && name !== 'To be uploaded') setCField('status', list[0])
     else if (!isI && !name && stdOf(c) === 'In progress') setCField('status', list[0]) // Writing always shows as Work in progress
@@ -117,11 +136,12 @@ function ContentEditor({ c }: { c: ContentEntry }) {
 
   /** Convert to copywriting: the idea is finalized and its copy opens, ready to write. */
   async function convert(btn: HTMLElement) {
+    if (!approved) return
     let cp: ContentEntry, where: string
     try { ({ cp, where } = await makeCopy(c.author)) } catch { toast('Could not convert it. Check your connection and try again.'); return }
-    set({ cDiv: 'copy', editId: cp.id }, true)
+    set({ cDiv: 'copy', editId: cp.id, fresh: null }, true)
     window.scrollTo(0, 0)
-    toast('Idea finalized. This is its copywriting' + (c.author ? ', with ' + c.author + ' as the writer.' : '.') + where)
+    toast('Ideation completed. This is its copywriting task' + (c.author ? ', with ' + c.author + '.' : '.') + where)
     burstAt(btn)
   }
 
@@ -207,7 +227,7 @@ function ContentEditor({ c }: { c: ContentEntry }) {
       const ok = await flushC()
       // A new copy goes on the calendar too, even if nobody picked a week.
       const where = ok && isNew && !isI && !c.calMonth && c.client.trim() && api.contentHasWeek ? ' ' + (await place(c.id, autoWeek, c.date)) : ''
-      if (ok) toast((isI ? (isNew ? 'Idea added. Nice one!' : 'Idea saved.') : (isNew ? 'Copy added.' : 'Copy saved.')) + where)
+      if (ok) toast((isI ? (isNew ? 'Ideation task added.' : 'Saved.') : (isNew ? 'Copywriting task added.' : 'Saved.')) + where)
       if (isNew) burstAt(el)
       closeEditor()
     } finally { setFinishing(false) }
@@ -245,17 +265,26 @@ function ContentEditor({ c }: { c: ContentEntry }) {
             const v = e.target.value, el = e.target
             if (isI && v === IDEA_DONE) { finalize(el); return }
             setCField('status', v)
-            toast(cheer(v, c.author))
+            toast(isI && v === IDEA_OK ? 'Approved. It can be converted to copywriting now.' : cheer(v, c.author))
+            toCalendar(v, v === COPY_DONE ? 'Completed.' : 'Approved.')
             // Its "Write copy" task follows this stage (store.tsx keeps the two in step).
             if (v === COPY_DONE) burstAt(el)
-          }}>{(ISTAT.concat(CSTAT).includes(c.status) ? [] : [c.status]).concat(isI ? ISTAT : CSTAT).map((x) => <option key={x}>{x}</option>)}</select></label>
+          }}>{(ISTAT.concat(CSTAT).includes(c.status) ? [] : [c.status]).concat(isI ? ISTAT.filter((x) => x !== IDEA_DONE || approved || c.status === IDEA_DONE) : CSTAT).map((x) => <option key={x}>{x}</option>)}</select></label>
     </>
+  )
+
+  /** An open idea without its copy yet: it can be converted, once approved. */
+  const converts = isI && c.status !== IDEA_DONE && !copyOf
+  const by = (
+    <label>{isI ? 'Ideation by' : 'Copywriting by'}<select value={c.author} onChange={(e) => setCField('author', e.target.value)}>
+            {!c.author && <option value="">Nobody yet</option>}
+            {authors.map((x) => <option key={x}>{x}</option>)}</select></label>
   )
 
   return (
     <>
       <div className="acts" style={{ marginBottom: 10 }}>
-        <button className="btn ghost" onClick={back}>← {ui.from === 'tasks' ? (ui.fClient && ui.fClient !== NO_CLIENT ? ui.fClient : 'Tasks') : ui.cClient ? (ui.cClient === NO_CLIENT ? 'No client' : ui.cClient) : (c.client.trim() || 'No client')}</button>
+        <button className="btn ghost" onClick={back}>← {ui.from === 'tasks' ? (ui.taskSub === 'archive' ? 'Archive' : ui.fClient && ui.fClient !== NO_CLIENT ? ui.fClient : 'Tasks') : ui.cClient ? (ui.cClient === NO_CLIENT ? 'No client' : ui.cClient) : (c.client.trim() || 'No client')}</button>
         <SavedFlash />
       </div>
       {!canEditC && <p className="ro-note">Only the Content & Social Media Coordinator and the content interns can edit the text. You can read and copy it, and change its label and status.</p>}
@@ -276,14 +305,14 @@ function ContentEditor({ c }: { c: ContentEntry }) {
         )}
         {!canEditC && <div className="fields">{marks}</div>}
         <fieldset className="ed-fs" disabled={!canEditC}>
-        <label>Title<input className="ttl" value={c.title} placeholder={isI ? 'e.g. Diwali sale: 5 reel concepts' : 'e.g. Trainer spotlight reel script'} onChange={(e) => setCField('title', e.target.value)} /></label>
+        <label>Task<input className="ttl" value={c.title} placeholder={isI ? 'e.g. Diwali sale: 5 reel concepts' : 'e.g. Trainer spotlight reel script'} onChange={(e) => setCField('title', e.target.value)} /></label>
         <div className="fields">
           <label>Client<ClientInput value={c.client} clients={useClients()} onChange={(v) => { setCField('client', v); if (!isI && c.calMonth && clientKey(v) !== clientKey(c.client)) { patchC(c.id, { week: null, calMonth: '' }, true); toast('Another client: it came off the calendar. Pick a week to add it to the new client.') } recode(v, c.format) }} /></label>
+          <label>Service<select value="Content" disabled={!draft || switching} onChange={(e) => switchTo('task', e.target.value)}>{SERV.map((x) => <option key={x}>{x}</option>)}</select></label>
+          <StagePick now={c.kind} fixed={!draft} />
+          {by}
           <label>Format{sel('format', FORMATS, setFormat)}</label>
           <label>Platform{sel('platform', PLAT, (v) => setCField('platform', v))}</label>
-          <label>{isI ? 'Ideation by' : 'Copy by'}<select value={c.author} onChange={(e) => setCField('author', e.target.value)}>
-            {!c.author && <option value="">Nobody yet</option>}
-            {authors.map((x) => <option key={x}>{x}</option>)}</select></label>
           <label>{isI ? 'Target publish date' : 'Publish date'}<input type="date" value={c.date} onChange={(e) => setDate(e.target.value)} /></label>
           {canEditC && marks}
         </div>
@@ -303,6 +332,7 @@ function ContentEditor({ c }: { c: ContentEntry }) {
         <label>{isI ? 'Ideas, hooks and angles' : 'Final copy'}
           <textarea value={c.body} placeholder={isI ? 'Write ideas, hooks, angles and notes here.' : 'Write the final copy here.'} onChange={(e) => setCField('body', e.target.value)} />
           <span className="sub num" id="wc">{words(c.body)} words</span>
+          {!isI && c.calMonth && <span className="sub">This text is on the client calendar too: a change here shows there, and the other way round. {isFinalCopy(c.status) ? 'The client sees it in the PDF and on their page' : 'The client sees it once the status is Approved'}{c.body.includes(IDEAS_MARK) ? ', without the part under “Finalized ideas”.' : '.'}</span>}
         </label>
         <div className="links"><b style={{ fontSize: 13 }}>Reference links</b>
           {c.links.length ? c.links.map((u, i) => (
@@ -323,10 +353,11 @@ function ContentEditor({ c }: { c: ContentEntry }) {
         )}
       </div>
       {canEditC && (
-        <div className="confirm-bar on-dark">
+        <div className="confirm-bar on-dark ct-bar">
+          {converts && !approved && <p id="conv-why">Convert to copywriting opens once the status is Approved. It is {c.status} now.</p>}
           {isNew ? <button className="btn ghost" disabled={finishing} onClick={discard}>Cancel</button> : <span className="sub cb-hint">Changes save as you type.</span>}
-          {isI && c.status !== IDEA_DONE && !copyOf && c.title.trim() && <button className="btn blue" disabled={finishing} onClick={(e) => { const b = e.currentTarget; setFinishing(true); convert(b).finally(() => setFinishing(false)) }}>✓ Convert to copywriting</button>}
-          <button className="btn cb-go" disabled={finishing} onClick={(e) => finish(e.currentTarget)}>{isNew ? (isI ? 'Add idea' : 'Add copy') : 'Save & close'}</button>
+          <button className="btn cb-go" disabled={finishing} onClick={(e) => finish(e.currentTarget)}>{isNew ? 'Add task' : 'Save & close'}</button>
+          {converts && <button className="btn blue" disabled={finishing || !approved || !c.title.trim()} aria-describedby={approved ? undefined : 'conv-why'} onClick={(e) => { const b = e.currentTarget; setFinishing(true); convert(b).finally(() => setFinishing(false)) }}>Convert to copywriting</button>}
         </div>
       )}
       <div className="acts" style={{ marginTop: 12 }}>

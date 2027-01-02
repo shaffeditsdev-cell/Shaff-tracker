@@ -3,16 +3,19 @@
 // deleting a post saves at once. The database refuses every other account (11_client_calendar.sql).
 import { useCallback, useEffect, useRef, useState } from 'react'
 import * as cal from '../calendar'
-import type { CalItem, ClientCalendar } from '../calendar'
+import type { CalItem, ClientCalendar, SharedCalendar } from '../calendar'
+import { listContent } from '../supa'
+import type { ContentEntry } from '../types'
 import { drawCalendarPages, pagesToPdf, savePdf } from '../calendarPdf'
 import { absUrl } from '../routes'
 import { CalendarHeading, ClientView, MonthGrid, PostCard } from './CalendarGrid'
 import { ClientInput } from './bits'
 import ClientLogo from './ClientLogo'
 import { SaveToDrive } from './Drive'
+import { withCopy } from './calendarCopy'
 import { clientKey } from './clientData'
 import { formatOf } from './contentCode'
-import { iso, isDone, toast } from './lib'
+import { iso, isDone, isFinalCopy, toast } from './lib'
 import { useClients, useStore } from './store'
 
 type View = 'month' | 'week' | 'day'
@@ -31,9 +34,19 @@ const LENGTH_STEP = 'This length needs the database step 37_calendar_lengths.sql
 const oldLengths = (e: unknown) => /Length must be 3/.test(String((e as Error)?.message))
 const linkFor = (c: ClientCalendar) => absUrl('share') + '#' + c.share_token
 
-function PostEditor({ item, onDone, onClose, onDelete }: { item: CalItem; onDone: (i: CalItem) => void; onClose: () => void; onDelete: (i: CalItem) => Promise<void> }) {
+function PostEditor({ item, entry, onOpen, onDone, onClose, onDelete }: { item: CalItem; entry?: ContentEntry; onOpen: () => void; onDone: (i: CalItem, copy: Partial<ContentEntry>) => void | Promise<void>; onClose: () => void; onDelete: (i: CalItem) => Promise<void> }) {
   const [it, setIt] = useState<CalItem>({ reel_date: null, caption: '', ...item })
-  const linked = !!(it.task_id || it.content_id)
+  // A post from a copywriting task: its text, name, type and date are the task's, and are saved there too.
+  const linked = !!it.task_id || (!!it.content_id && !entry)
+  const [text, setText] = useState(entry?.body || '')
+  /** Only what was changed here, so a newer edit in the task is never overwritten. */
+  const edits = (): Partial<ContentEntry> => !entry ? {} : {
+    ...(text !== entry.body && text !== start.current ? { body: text } : {}),
+    ...(!it.task_id && it.title.trim() && it.title !== item.title ? { title: it.title.trim() } : {}),
+    ...(!it.task_id && it.content_type !== item.content_type ? { format: it.content_type === 'Stories' ? 'Story' : it.content_type } : {}),
+    ...((it.post_date || null) !== (item.post_date || null) ? { date: it.post_date || '' } : {}),
+  }
+  const start = useRef(text)
   const [arm, setArm] = useState(false)
   const [busy, setBusy] = useState(false)
   const ref = useRef<HTMLDialogElement>(null)
@@ -46,21 +59,24 @@ function PostEditor({ item, onDone, onClose, onDelete }: { item: CalItem; onDone
   }
   return (
     <dialog ref={ref} className="clc-dialog" onClose={onClose}>
-      <form className="editor" onSubmit={(e) => { e.preventDefault(); onDone(it) }}>
+      <form className="editor" onSubmit={async (e) => { e.preventDefault(); setBusy(true); try { await onDone(it, edits()) } finally { setBusy(false) } }}>
         <h2>Month {it.month_no} · Week {it.week_no}</h2>
         <div className="fields">
           <label>Content type<select disabled={linked} value={it.content_type} onChange={(e) => put({ content_type: e.target.value })}>{cal.TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
           <label>Status<select value={it.status} onChange={(e) => put({ status: e.target.value })}>{cal.POST_STATUS.map((t) => <option key={t}>{t}</option>)}</select></label>
         </div>
-        <label>Reel name / title{it.task_id ? ' (from the task: rename the task to change it)' : linked ? ' (from the copywriting: rename it there)' : ''}<input disabled={linked} value={it.title} maxLength={200} placeholder="e.g. Introduction video" onChange={(e) => put({ title: e.target.value })} /></label>
+        <label>Reel name / title{it.task_id ? ' (from the task: rename the task to change it)' : linked ? ' (from the copywriting: rename it there)' : entry ? ' (also changes the copywriting task)' : ''}<input disabled={linked} value={it.title} maxLength={200} placeholder="e.g. Introduction video" onChange={(e) => put({ title: e.target.value })} /></label>
         <div className="fields">
           <label>Reel date (shoot / edit)<input type="date" value={it.reel_date || ''} onChange={(e) => put({ reel_date: e.target.value || null })} /></label>
           <label>Posting date<input type="date" value={it.post_date || ''} onChange={(e) => put({ post_date: e.target.value || null })} /></label>
         </div>
-        <label>Caption (the client sees this)<textarea value={it.caption || ''} maxLength={2200} placeholder="The caption that goes out with the post" onChange={(e) => put({ caption: e.target.value })} /></label>
+        {entry && <label>Copywriting (the same text as in the task)<textarea className="clc-copybox" value={text} onChange={(e) => setText(e.target.value)} />
+          <span className="sub">{isFinalCopy(entry.status) ? 'Approved: the client sees this text.' : 'It is ' + entry.status + ' now. The client sees this text once the copywriting is Approved.'} Notes under “Finalized ideas” are never shown to the client.</span></label>}
+        {(!entry || it.caption) && <label>Caption (the client sees this)<textarea value={it.caption || ''} maxLength={2200} placeholder="The caption that goes out with the post" onChange={(e) => put({ caption: e.target.value })} /></label>}
         <label>Description or notes (the client sees this)<textarea value={it.notes} maxLength={2000} onChange={(e) => put({ notes: e.target.value })} /></label>
         <div className="acts">
-          <button className="btn" type="submit" disabled={busy}>Done</button>
+          <button className="btn" type="submit" disabled={busy}>{entry ? 'Save' : 'Done'}</button>
+          {entry && <button className="btn ghost" type="button" onClick={onOpen} disabled={busy}>Open the task →</button>}
           <button className="btn ghost" type="button" onClick={onClose} disabled={busy}>Cancel</button>
           <button className="btn ghost clc-del" type="button" onClick={del} disabled={busy}>{arm ? 'Tap again to delete this post' : 'Delete post'}</button>
         </div>
@@ -69,13 +85,23 @@ function PostEditor({ item, onDone, onClose, onDelete }: { item: CalItem; onDone
   )
 }
 
-function PdfPreview({ pages, client, onClose }: { pages: string[]; client: string; onClose: () => void }) {
+function PdfPreview({ data, first, onClose }: { data: SharedCalendar; first: string[]; onClose: () => void }) {
+  const client = data.client_name
+  const [pages, setPages] = useState(first)
+  const [only, setOnly] = useState(0)
+  const [busy, setBusy] = useState(false)
+  async function pick(m: number) {
+    setBusy(true)
+    try { setPages(await drawCalendarPages(data, m)); setOnly(m) } catch { toast('Could not make the PDF. Try again.') } finally { setBusy(false) }
+  }
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { ref.current?.showModal() }, [])
   return (
     <dialog ref={ref} className="clc-preview" onClose={onClose}>
       <div className="clc-bar">
-        <button className="btn" onClick={() => savePdf(pagesToPdf(pages), client)}>Download PDF</button>
+        {(data.months || 3) > 1 && <select aria-label="Months in the PDF" value={only} disabled={busy} onChange={(e) => pick(+e.target.value)}>
+          <option value={0}>All months</option>{cal.monthNos(data.months).map((m) => <option key={m} value={m}>{cal.monthName(data.start_month, m)}</option>)}</select>}
+        <button className="btn" disabled={busy} onClick={() => savePdf(pagesToPdf(pages), client)}>Download PDF</button>
         <button className="btn ghost" onClick={onClose}>Close</button>
       </div>
       <div className="clc-sheets">{pages.map((src, i) => <img key={i} src={src} alt={`Page ${i + 1} of ${pages.length}`} />)}</div>
@@ -96,7 +122,7 @@ function Preview({ c, items, onClose }: { c: ClientCalendar; items: CalItem[]; o
 
 /** Someone who may look at everything but change nothing: the client's page of each calendar. */
 function LookOnly() {
-  const { ui, set } = useStore()
+  const { ui, set, content } = useStore()
   const [focus] = useState(ui.calFocus)
   useEffect(() => { if (focus) set({ calFocus: null }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const [list, setList] = useState<ClientCalendar[] | null>(null)
@@ -121,7 +147,7 @@ function LookOnly() {
         <div className="filters"><ClientLogo name={c.client_name} size={40} /><select aria-label="Client calendar" value={c.id} onChange={(e) => setId(+e.target.value)}>
           {list.map((x) => <option key={x.id} value={x.id}>{x.client_name} · {cal.monthsText(x.months || 3)} from {cal.monthName(x.start_month, 1)}</option>)}
         </select></div>
-        {items ? <ClientView client={c.client_name} start={c.start_month} items={items} months={c.months} /> : <p className="note">Loading…</p>}
+        {items ? <ClientView client={c.client_name} start={c.start_month} items={withCopy(items, content, true)} months={c.months} /> : <p className="note">Loading…</p>}
       </>}
     </>
   )
@@ -137,7 +163,7 @@ export default function ContentCalendar() {
 
 function Calendars() {
   const clients = useClients()
-  const { ui, set, tasks, sharesToCalendar, shareOne } = useStore()
+  const { ui, set, tasks, content, patchC, flushC, sharesToCalendar, shareOne } = useStore()
   // Just shared a task: open on its client, month and week. Used once.
   const [focus] = useState(ui.calFocus)
   useEffect(() => { if (focus) set({ calFocus: null }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -153,7 +179,7 @@ function Calendars() {
   const [day, setDay] = useState(iso(0))
   const [edit, setEdit] = useState<CalItem | null>(null)
   const [preview, setPreview] = useState(false)
-  const [pdf, setPdf] = useState<{ pages: string[]; client: string } | null>(null)
+  const [pdf, setPdf] = useState<{ data: SharedCalendar; first: string[] } | null>(null)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const [adding, setAdding] = useState(noCal.current)
@@ -166,7 +192,8 @@ function Calendars() {
 
   const c = list?.find((x) => x.id === id) || null
   const draft = (id !== null && drafts.get(id)) || new Map<string, CalItem>()
-  const items = saved.map((i) => draft.get(cal.itemKey(i)) || i)
+  const items = withCopy(saved.map((i) => draft.get(cal.itemKey(i)) || i), content)
+  const unapproved = items.filter((i) => i.copy && !isFinalCopy(i.copy_status || '')).length
   const setView = (v: View) => { lastView = v; setViewState(v) }
 
   // The calendar's months, for the day view's date limits and the month buttons.
@@ -210,7 +237,7 @@ function Calendars() {
       if (gone.length) { gone.forEach((i) => d!.delete(cal.itemKey(i))); toast('A shared task took a place you were editing, so that unsaved edit was dropped.') }
     }, () => {})
     return () => { live = false }
-  }, [tasks, loadedFor]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tasks, content, loadedFor]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Day view starts on today when it falls inside this calendar, otherwise on its first day.
   useEffect(() => {
@@ -228,6 +255,33 @@ function Calendars() {
     drafts.set(id, d)
     setTick((n) => n + 1)
     setEdit(null)
+  }
+
+  /** Done in the post's window. A post from a copywriting task is saved at once, here and in the task. */
+  async function done(it: CalItem, copy: Partial<ContentEntry>) {
+    if (id === null || !it.content_id || !content.some((c) => c.id === it.content_id)) { change(it); return }
+    setBusy(true)
+    try {
+      if (Object.keys(copy).length) {
+        patchC(it.content_id, copy)
+        await new Promise((r) => setTimeout(r, 0)) // let the change land, then save it now
+        if (!(await flushC())) return // the reason is already on screen
+      }
+      await cal.saveItems(id, [it])
+      const d = new Map(draft)
+      d.delete(cal.itemKey(it))
+      drafts.set(id, d)
+      setSaved((s) => s.map((x) => (cal.itemKey(x) === cal.itemKey(it) ? it : x)))
+      setEdit(null)
+      toast(Object.keys(copy).length ? 'Saved here and in the copywriting task.' : 'Saved.')
+    } catch { toast('Could not save. Check your connection and try again.') } finally { setBusy(false) }
+  }
+  function openCopy(it: CalItem) {
+    const c = content.find((x) => x.id === it.content_id)
+    if (!c) return
+    setEdit(null)
+    set({ tab: 'content', editId: c.id, cDiv: 'copy', cClient: c.client.trim(), taskEdit: null, delArm: false, from: null }, true)
+    window.scrollTo(0, 0)
   }
 
   async function save(): Promise<boolean> {
@@ -296,14 +350,19 @@ function Calendars() {
   }
 
   /** The PDF is built from what is saved in the database right now, not from the open draft. */
+  async function pdfData(calId: number): Promise<SharedCalendar> {
+    await flushC()
+    const [all, rows, copies] = await Promise.all([cal.listCalendars(), cal.listItems(calId), listContent()])
+    const now = all.find((x) => x.id === calId)
+    if (!now) throw new Error('This calendar is gone.')
+    return { client_name: now.client_name, start_month: now.start_month, months: now.months, items: withCopy(rows, copies, true) }
+  }
   async function makePdf() {
     if (!c) return
     setBusy(true)
     try {
-      const [all, rows] = await Promise.all([cal.listCalendars(), cal.listItems(c.id)])
-      const now = all.find((x) => x.id === c.id)
-      if (!now) throw new Error('gone')
-      setPdf({ pages: await drawCalendarPages({ client_name: now.client_name, start_month: now.start_month, months: now.months, items: rows }), client: now.client_name })
+      const data = await pdfData(c.id)
+      setPdf({ data, first: await drawCalendarPages(data) })
       if (draft.size) toast('Unsaved changes are not in this PDF. Save them first to include them.')
     } catch { toast('Could not make the PDF. Check your connection and try again.') } finally { setBusy(false) }
   }
@@ -376,16 +435,15 @@ function Calendars() {
             <button className="btn ghost" onClick={() => setPreview(true)}>Preview client page</button>
             <button className="btn ghost" onClick={makePdf} disabled={busy}>Download Client Calendar PDF</button>
             <SaveToDrive client={c.client_name} name={c.client_name + ' Content Calendar'} label="Save PDF to Drive" make={async () => {
-              const [all, rows] = await Promise.all([cal.listCalendars(), cal.listItems(c.id)])
-              const now = all.find((x) => x.id === c.id)
-              if (!now) throw new Error('This calendar is gone.')
+              const data = await pdfData(c.id)
               if (draft.size) toast('Unsaved changes are not in this PDF. Save them first to include them.')
-              return pagesToPdf(await drawCalendarPages({ client_name: now.client_name, start_month: now.start_month, months: now.months, items: rows }))
+              return pagesToPdf(await drawCalendarPages(data))
             }} />
             <button className="btn ghost" onClick={share} disabled={busy}>Share with client</button>
             {missing.length > 0 && <button className="btn ghost" onClick={addMissing} disabled={busy}>Add {missing.length} already shared {missing.length === 1 ? 'post' : 'posts'}</button>}
             <label className="clc-length">Length<select value={shorten ?? months} disabled={busy} onChange={(e) => resize(+e.target.value)}>{cal.LENGTHS.map((n) => <option key={n} value={n}>{cal.monthsText(n)}</option>)}</select></label>
           </div>
+          {unapproved > 0 && <p className="note clc-private">{unapproved} {unapproved === 1 ? 'post has' : 'posts have'} copywriting that is not approved yet. The PDF and the client page show that text once it is Approved.</p>}
           {shorten !== null && (
             <div className="clc-warn" role="alert">
               <span>Shorten to {cal.monthsText(shorten)}? Everything planned in {label(shorten + 1)}{shorten + 1 < months ? ' to ' + label(months) : ''} will be deleted.</span>
@@ -461,9 +519,9 @@ function Calendars() {
           </div>
         </>
       )}
-      {edit && <PostEditor item={edit} onDone={change} onClose={() => setEdit(null)} onDelete={removePost} />}
-      {pdf && <PdfPreview pages={pdf.pages} client={pdf.client} onClose={() => setPdf(null)} />}
-      {preview && c && <Preview c={c} items={items} onClose={() => setPreview(false)} />}
+      {edit && <PostEditor item={edit} entry={content.find((x) => x.id === edit.content_id)} onOpen={() => openCopy(edit)} onDone={done} onClose={() => setEdit(null)} onDelete={removePost} />}
+      {pdf && <PdfPreview data={pdf.data} first={pdf.first} onClose={() => setPdf(null)} />}
+      {preview && c && <Preview c={c} items={withCopy(items, content, true)} onClose={() => setPreview(false)} />}
     </>
   )
 }

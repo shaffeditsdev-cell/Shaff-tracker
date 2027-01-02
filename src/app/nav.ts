@@ -9,8 +9,8 @@ export type Tab = 'overview' | 'tasks' | 'content' | 'leads' | 'clientList' | 'c
 export type AttSub = 'today' | 'calendars' | 'requests' | 'me' | 'leave'
 const ATT_PAGES: AttSub[] = ['calendars', 'requests', 'me', 'leave']
 export type TeamSub = 'people' | 'approvals' | 'activity'
-/** Tasks tab: the client boards, team load, performance (full access) or meetings. */
-export type TaskSub = 'list' | 'load' | 'perf' | 'meetings'
+/** Tasks tab: the client boards, the archive of completed work, team load, performance (full access) or meetings. */
+export type TaskSub = 'list' | 'archive' | 'load' | 'perf' | 'meetings'
 /** Documents (HR letters): dashboard, saved list, settings. */
 export type DocSub = 'home' | 'saved' | 'settings'
 /** Overview views: Today (default), Planner, Pipeline, Team. */
@@ -58,7 +58,7 @@ export const ORDER: Tab[] = ['overview', 'business', 'tasks', 'content', 'leads'
 export function pathFor(p: Place): string {
   let s = ''
   if (p.tab === 'overview') s = p.ovTab === 'today' ? '' : 'overview/' + p.ovTab
-  else if (p.tab === 'tasks') s = 'tasks' + (p.taskSub === 'meetings' ? '/meetings' : p.taskSub === 'load' ? '/team-load' : p.taskSub === 'perf' ? '/performance' : p.taskEdit !== null ? '/' + p.taskEdit : p.fClient ? '/client/' + encodeURIComponent(p.fClient) : '')
+  else if (p.tab === 'tasks') s = 'tasks' + (p.taskSub === 'archive' ? '/archive' + (p.taskEdit !== null ? '/' + p.taskEdit : '') : p.taskSub === 'meetings' ? '/meetings' : p.taskSub === 'load' ? '/team-load' : p.taskSub === 'perf' ? '/performance' : p.taskEdit !== null ? '/' + p.taskEdit : p.fClient ? '/client/' + encodeURIComponent(p.fClient) : '')
   else if (p.tab === 'content') s = 'content/' + (p.cClient ? 'client/' + encodeURIComponent(p.cClient) + '/' : '') + (p.cDiv === 'copy' ? 'copy' : 'ideas') + (p.editId !== null ? '/' + p.editId : '')
   else if (p.tab === 'business') s = 'business' + (p.bizSub === 'money' ? '/in-and-out' : p.bizSub === 'people' ? '/salaries-and-clients' : '')
   else if (p.tab === 'leads') s = 'leads' + (p.leadId !== null ? '/' + p.leadId : '')
@@ -76,7 +76,7 @@ export function parsePath(path = window.location.pathname): Place {
   const num = (x?: string) => (x && /^\d+$/.test(x) ? +x : null)
   const place: Place = { tab: 'overview', taskEdit: null, editId: null, cDiv: 'ideation', teamSub: 'people', attSub: 'today', taskSub: 'list', propId: null, inv: '', cliId: null, leadId: null, docId: null, docSub: 'home', cClient: '', fClient: '', ovTab: 'today', bizSub: 'home' }
   if (parts[0] === 'overview') place.ovTab = OV_TABS.includes(parts[1] as OvTab) ? (parts[1] as OvTab) : 'today'
-  else if (parts[0] === 'tasks') { place.tab = 'tasks'; if (parts[1] === 'meetings') place.taskSub = 'meetings'; else if (parts[1] === 'team-load') place.taskSub = 'load'; else if (parts[1] === 'performance') place.taskSub = 'perf'; else if (parts[1] === 'client' && parts[2]) { try { place.fClient = decodeURIComponent(parts[2]) } catch { /* bad address: the logos */ } } else place.taskEdit = num(parts[1]) }
+  else if (parts[0] === 'tasks') { place.tab = 'tasks'; if (parts[1] === 'meetings') place.taskSub = 'meetings'; else if (parts[1] === 'archive') { place.taskSub = 'archive'; place.taskEdit = num(parts[2]) } else if (parts[1] === 'team-load') place.taskSub = 'load'; else if (parts[1] === 'performance') place.taskSub = 'perf'; else if (parts[1] === 'client' && parts[2]) { try { place.fClient = decodeURIComponent(parts[2]) } catch { /* bad address: the logos */ } } else place.taskEdit = num(parts[1]) }
   else if (parts[0] === 'meetings') { place.tab = 'tasks'; place.taskSub = 'meetings' }
   else if (parts[0] === 'business') { place.tab = 'business'; place.bizSub = parts[1] === 'in-and-out' ? 'money' : parts[1] === 'salaries-and-clients' ? 'people' : 'home' }
   else if (parts[0] === 'salary') { place.tab = 'business'; place.bizSub = 'money' } // old address

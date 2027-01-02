@@ -1,13 +1,8 @@
--- Step 43: a completed task is deleted for good one month after it was completed. The progress numbers stay.
--- Run once in a NEW, EMPTY query. Safe to run again. If you ran the first version (48 hours), this replaces it.
+-- Step 43: when a task was completed, and the name and dates of tasks deleted earlier (for the reports).
+-- Run once in a NEW, EMPTY query. Safe to run again. It deletes no data.
 --
--- * WARNING: this deletes data and cannot be undone. With a task go its notes, comments, reference links and images,
---   file links, alerts and any kept copy.
--- * Kept for the reports (Performance, Team load, Overview): the task's name, client, service, people, dates and status history.
--- * Tasks that are completed already get one month from the moment you run this.
--- * Opening a task again within the month stops the countdown. "To be uploaded" is not completed yet, so it waits.
--- * Not deleted: ideas, copy, posts on client calendars, and the files themselves in Google Drive.
--- * To switch it off: select cron.unschedule('clear-completed-tasks');
+-- * Until January 2027 this step also deleted completed tasks after one month. That part is gone: completed tasks are kept
+--   and listed in Tasks > Archive. If you ran the older copy, run 46_keep_completed.sql to switch the deletion off.
 
 -- 1. When it was completed (set only by the database) ------------------------------------------------
 alter table public.tasks add column if not exists completed_at timestamptz;
@@ -75,49 +70,7 @@ create policy "past_tasks: read" on public.past_tasks for select to authenticate
 revoke all on public.past_tasks from anon, authenticated;
 grant select on public.past_tasks to authenticated;
 
--- 4. Delete what was completed over a month ago ---------------------------------------------------------
-create or replace function public.clear_completed_tasks()
-returns integer language plpgsql security definer set search_path = public as $fn$
-declare ids bigint[];
-begin
-  select array_agg(id) into ids from (
-    select id from public.tasks
-    where completed_at + interval '1 month' <= now() and status = 'Shared with client' and coalesce(label, '') <> 'To be uploaded'
-    order by completed_at limit 500 for update skip locked) x;
-  if ids is null then return 0; end if;
-
-  insert into public.code_numbers as c (client_key, format, top)
-  select k, f, max(m[1]::int)
-  from public.tasks t
-  cross join lateral (values (lower(regexp_replace(coalesce(t.client, ''), '[^A-Za-z0-9]', '', 'g'))),
-                             (case when t.title like '%\_%' then lower(split_part(t.title, '_', 1)) else '' end)) as keys(k)
-  cross join unnest(array['Reel', 'Carousel', 'Static', 'Story']) f
-  cross join lateral regexp_matches(t.title, f || 's?\s*[-_#:.]?\s*(\d{1,3})(?![0-9A-Za-z])', 'gi') m
-  where t.id = any (ids) and k ~ '^[a-z0-9]+$'
-  group by k, f
-  on conflict (client_key, format) do update set top = greatest(c.top, excluded.top);
-
-  insert into public.past_tasks (id, title, client, service, status, owner_id, co_owner_ids, assignee_role, co_roles, created_by, content_id, due, done_on, created_at, completed_at)
-  select id, title, client, service, status, owner_id, coalesce(co_owner_ids, '{}'), assignee_role, coalesce(co_roles, '{}'), created_by, content_id, due, done_on, created_at, completed_at
-  from public.tasks where id = any (ids)
-  on conflict (id) do nothing;
-
-  delete from public.tasks where id = any (ids); -- comments and references go with it
-
-  if to_regclass('public.drive_files') is not null then
-    delete from public.drive_files where item_kind = 'task' and item_id = any (ids);
-  end if;
-  if to_regclass('public.notifications') is not null then
-    delete from public.notifications where url in (select 'tasks/' || x from unnest(ids) x);
-  end if;
-  if to_regclass('public.deleted_items') is not null then -- 30_loophole_fixes.sql keeps a copy of every deleted task
-    delete from public.deleted_items where source = 'tasks' and item_id = any (ids);
-  end if;
-  return cardinality(ids);
-end $fn$;
-revoke all on function public.clear_completed_tasks() from public, anon, authenticated;
-
--- 5. Google Calendar events left by deleted tasks: the app asks for these and has Google remove them.
+-- 4. Google Calendar events left by deleted tasks: the app asks for these and has Google remove them.
 create or replace function public.leftover_task_events()
 returns setof bigint language sql stable security definer set search_path = public as $fn$
   select distinct e.source_id from public.calendar_events e
@@ -126,8 +79,3 @@ returns setof bigint language sql stable security definer set search_path = publ
 $fn$;
 revoke all on function public.leftover_task_events() from public, anon;
 grant execute on function public.leftover_task_events() to authenticated;
-
--- 6. Check every 15 minutes ---------------------------------------------------------------------------
-do $cron$ begin
-  perform cron.schedule('clear-completed-tasks', '*/15 * * * *', 'select public.clear_completed_tasks()');
-end $cron$;

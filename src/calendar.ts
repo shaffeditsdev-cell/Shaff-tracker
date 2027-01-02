@@ -27,6 +27,10 @@ export interface CalItem {
   task_id?: number | null
   /** The copy this post comes from (39_content_to_calendar.sql): its name and type are the copy's. */
   content_id?: number | null
+  /** The text of that copy, read from the copy itself and never saved on the post. On client pages: only once it is approved. */
+  copy?: string
+  /** Its stage, for the team only. */
+  copy_status?: string
 }
 
 export interface ClientCalendar {
@@ -103,7 +107,7 @@ export async function setMonths(id: number, months: number) {
 
 /** Writes only the posts given, so other weeks and months are never touched. The link to a task is never written from here. */
 export async function saveItems(calendarId: number, items: CalItem[]) {
-  must(await sb.from('calendar_items').upsert(items.map(({ task_id: _t, content_id: _c, ...i }) => ({ ...i, calendar_id: calendarId })), { onConflict: 'calendar_id,month_no,week_no,slot' }))
+  must(await sb.from('calendar_items').upsert(items.map(({ task_id: _t, content_id: _c, copy: _x, copy_status: _s, ...i }) => ({ ...i, calendar_id: calendarId })), { onConflict: 'calendar_id,month_no,week_no,slot' }))
 }
 
 /** A new empty post at the end of a week. Returns it, or throws when the week is full. */
@@ -162,4 +166,4 @@ export function dayLabel(d: string) {
 }
 
 /** Something is planned here. Places still open in the weekly plan are not shown to the client. */
-export const isPlanned = (it: CalItem) => !!(it.title || it.post_date || it.caption || it.notes || it.status !== 'Planned')
+export const isPlanned = (it: CalItem) => !!(it.title || it.post_date || it.caption || it.copy || it.notes || it.status !== 'Planned')
