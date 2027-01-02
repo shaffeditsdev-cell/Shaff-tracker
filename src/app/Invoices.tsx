@@ -69,6 +69,7 @@ export default function Invoices({ at, proposals, go, onProposal }: P) {
   if (!b) return missing
   const p = proposals.find((x) => x.id === b.proposal_id)
   if (kind === 'pf') return converted(b) ? <Converted key={at} b={b} co={co} go={go} back={back} /> : <One key={b.id} b={b} p={p} co={co} put={put} erase={erase} go={go} back={back} onProposal={onProposal} />
+  if (kind === 'editpf') return converted(b) && b.status === 'open' ? <Form key={at} kind="editpf" b={b} bills={bills} co={co} onCo={setCo} onCancel={() => go('pf-' + b.id)} onDone={(x) => { put(x); go('pf-' + x.id) }} /> : missing
   if (kind && b.status === 'open' && !(kind === 'convert' && b.stage === 'final')) return <Form key={at} kind={kind as Kind} b={b} p={p} bills={bills} co={co} onCo={setCo} onCancel={() => go(String(b.id))} onDone={(x) => { put(x); go(String(x.id)) }} />
   return <One key={b.id} b={b} p={p} co={co} put={put} erase={erase} go={go} back={back} onProposal={onProposal} />
 }
@@ -105,7 +106,7 @@ function List({ bills, go, erase }: { bills: Bill[]; go: (inv: string) => void; 
       <div className="iv-stack">
         {list.map(({ b, pf }) => pf ? (
           <button key={'pf' + b.id} type="button" className="iv-row" onClick={() => go('pf-' + b.id)}>
-            <span><b>{b.client}</b><span className="iv-tag">Pro forma</span></span>
+            <span><b>{b.pf_data?.client || b.client}</b><span className="iv-tag">Pro forma</span></span>
             <small>{b.pf_number}{b.pf_date && ' · ' + day(b.pf_date)}</small>
             <small className="iv-conv">✓ Converted to final invoice {b.number}{b.status === 'cancelled' && ' (cancelled)'}</small>
           </button>
@@ -154,23 +155,27 @@ function download(blob: Blob, name: string) {
 
 // ---------------------------------------------------------------- make or change one
 
-type Kind = 'proforma' | 'final' | 'edit' | 'convert' | 'next'
+type Kind = 'proforma' | 'final' | 'edit' | 'editpf' | 'convert' | 'next'
 type Draft = Omit<Line, 'amount'> & { amt: string }
 const WORDS: Record<Kind, [string, string]> = {
-  proforma: ['New pro forma invoice', 'Create pro forma invoice'], final: ['New final invoice', 'Create final invoice'], edit: ['Edit', 'Save changes'],
+  proforma: ['New pro forma invoice', 'Create pro forma invoice'], final: ['New final invoice', 'Create final invoice'], edit: ['Edit', 'Save changes'], editpf: ['Edit', 'Save changes'],
   convert: ['Make the final invoice', 'Create final invoice'], next: ['Bill the next month', 'Create pro forma invoice'],
 }
 const draft = (l: Line): Draft => { const { amount, ...x } = l; return { ...x, amt: amount ? String(amount) : '' } }
 
 function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b?: Bill; p?: Proposal; bills: Bill[]; co: Company; onCo: (c: Company) => void; onCancel: () => void; onDone: (b: Bill) => void }) {
   const final = kind === 'final' || kind === 'convert' || (kind === 'edit' && b?.stage === 'final')
+  const editing = kind === 'edit' || kind === 'editpf'
+  // What the form starts from: the bill, or the pro forma as it was kept when it became final.
+  const pf = kind === 'editpf' ? b!.pf_data! : null, src = pf || b?.data, own = pf ? b!.pf_number || '' : kind === 'edit' ? numberOf(b!) : ''
   const services = p ? servicesOf(p.data) : []
-  const [client, setClient] = useState(b?.client || p?.client || '')
-  const [lines, setLines] = useState<Draft[]>(() => (b
-    ? b.data.lines.filter((l) => kind !== 'next' || l.monthly)
+  const [client, setClient] = useState(pf?.client || b?.client || p?.client || '')
+  const [lines, setLines] = useState<Draft[]>(() => (src
+    ? src.lines.filter((l) => kind !== 'next' || l.monthly)
     : services.filter((s) => s.picked >= 0 && s.options[s.picked]).map((s) => lineFor(s, s.picked))).map(draft))
-  const [date, setDate] = useState((kind === 'edit' && (b!.stage === 'final' ? b!.issued : b!.pf_date)) || iso(0))
+  const [date, setDate] = useState((pf && b!.pf_date) || (kind === 'edit' && (b!.stage === 'final' ? b!.issued : b!.pf_date)) || iso(0))
   const [d, setD] = useState<BillData>(() => {
+    if (pf) { const { payments: _p, client: _c, ...x } = pf; return x } // eslint-disable-line @typescript-eslint/no-unused-vars
     if (b && kind === 'next') return { ...b.data, foot: undefined, words: carryWords(b.data.words), from: plusMonths(b.data.from, b.data.months), months: 1, due: iso(7), ask: b.data.parts.length ? { k: 'part', i: 0 } : { k: 'full' } }
     if (b) return { ...b.data, ...(kind === 'convert' ? { foot: undefined, words: carryWords(b.data.words) } : {}), due: kind === 'convert' && b.data.due < iso(0) ? iso(7) : b.data.due }
     // Filled in from the client's last invoice; payment details and GST from the last one of anybody.
@@ -181,7 +186,7 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
     }
   })
   /** The number on the paper; empty = the next one, given on saving. */
-  const [no, setNo] = useState(kind === 'edit' ? numberOf(b!) : '')
+  const [no, setNo] = useState(own)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   const up = (x: Partial<BillData>) => setD((o) => ({ ...o, ...x }))
@@ -199,7 +204,7 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
     setChanges([])
   }
 
-  const payments = kind === 'convert' || kind === 'edit' ? b!.payments : []
+  const payments = pf ? pf.payments : kind === 'convert' || kind === 'edit' ? b!.payments : []
   const data: BillData = { ...d, seen: p ? offerOf(p.data) : d.seen, lines: lines.map(({ amt, ...l }) => ({ ...l, name: l.name.trim(), text: l.text.trim(), amount: toNum(amt) })) }
   data.ask = nextAsk(data, payments, payments)
   const sums = totals(data), paid = paidOf(payments)
@@ -225,7 +230,7 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
     if (!date || !d.due || d.due < date) return setErr('The pay by date must be on or after the invoice date.')
     if (d.parts.length && (d.parts.some((x) => !(x.pct > 0) || !x.title.trim()) || Math.abs(d.parts.reduce((n, x) => n + x.pct, 0) - 100) > 0.01)) return setErr('The payment split needs a name and a percentage for each part, and must add up to 100%.')
     const typed = no.trim()
-    if (kind === 'edit' && !typed) return setErr('Type the number.')
+    if (editing && !typed) return setErr('Type the number.')
     if (typed && bills.some((x) => x.id !== b?.id && (final ? x.number : x.pf_number)?.toLowerCase() === typed.toLowerCase())) return setErr('T' + TAKEN.slice(1))
     if (isMonthly(data) && !d.from) return setErr('Choose the day the work starts.')
     setBusy(true); setErr('')
@@ -233,8 +238,9 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
       const name = client.trim()
       const x = kind === 'convert' ? await makeFinal(b!, name, data, date, typed)
         : kind === 'edit' ? await saveBill(b!, { client: name, data, ...(final ? { issued: date, number: typed } : { pf_date: date, pf_number: typed }) })
+          : pf ? await saveBill(b!, { pf_number: typed, pf_date: date, pf_data: { ...data, payments, client: name } })
           : await createBill({ proposal_id: p?.id ?? b?.proposal_id ?? null, client: name, stage: final ? 'final' : 'proforma', data }, date, typed)
-      toast(kind === 'edit' ? 'Saved.' : kind === 'convert' ? 'Converted to final invoice ' + x.number + '. The pro forma stays in the list.' : numberOf(x) + ' created.')
+      toast(editing ? 'Saved.' : kind === 'convert' ? 'Converted to final invoice ' + x.number + '. The pro forma stays in the list.' : numberOf(x) + ' created.')
       onDone(x)
     } catch (e) { setErr('Not saved: ' + why(e)); setBusy(false) }
   }
@@ -248,10 +254,11 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
   const price = (i: number) => text(lines[i].monthly ? 'Price per month (₹)' : 'Price (₹)', lines[i].amt, (v) => setLine(i, { amt: v }), { type: 'number' })
   return (
     <div>
-      <div className="iv-head"><button type="button" className="btn ghost" onClick={onCancel}>← Back</button><h2>{kind === 'edit' ? 'Edit ' + numberOf(b!) : WORDS[kind][0]}</h2></div>
+      <div className="iv-head"><button type="button" className="btn ghost" onClick={onCancel}>← Back</button><h2>{editing ? 'Edit ' + own : WORDS[kind][0]}</h2></div>
       <div className="iv-cols">
         <form className="iv-stack" noValidate onSubmit={(e) => { e.preventDefault(); save() }}>
           {kind === 'edit' && final && <p className="note">If the client already has this invoice, send them the new copy after you save.</p>}
+          {pf && <p className="note">This changes the pro forma only. Final invoice {b!.number} and its payments stay as they are.</p>}
           {changes.length > 0 && <section className="iv-box">
             <h3>The proposal changed</h3>
             <ul className="iv-changes">{changes.map((c) => <li key={c.key}>{c.text}</li>)}</ul>
@@ -265,10 +272,10 @@ function Form({ kind, b, p, bills, co, onCo, onCancel, onDone }: { kind: Kind; b
                 <div key={s.key} className="iv-line">
                   <b>{s.name}</b>
                   <div className="iv-chips" role="group" aria-label={s.name}>
-                    {s.options.map((o, k) => <button key={k} type="button" aria-pressed={i >= 0 && lines[i].text === o.name} onClick={() => pick(s.key, lineFor(s, k))}>{s.key === 'brand' ? 'Included' : o.name}{o.price !== null && ' · ' + inr(o.price)}</button>)}
+                    {s.options.map((o, k) => <button key={k} type="button" aria-pressed={i >= 0 && (lines[i].opt ?? lines[i].text) === o.name} onClick={() => pick(s.key, lineFor(s, k))}>{s.key === 'brand' ? 'Included' : o.name}{o.price !== null && ' · ' + inr(o.price)}</button>)}
                     <button type="button" aria-pressed={i < 0} onClick={() => pick(s.key, null)}>Not taken</button>
                   </div>
-                  {i >= 0 && price(i)}
+                  {i >= 0 && <>{price(i)}{text('Name on the page', lines[i].name, (v) => setLine(i, { name: v }))}{text('Detail on the page', lines[i].text, (v) => setLine(i, { text: v }), { max: 300 })}</>}
                 </div>
               )
             })}
@@ -418,13 +425,13 @@ async function makePdf(paper: Paper, co: Company, share: boolean, setBusy: (s: s
   } catch (e) { toast('Could not make the PDF: ' + why(e)) } finally { setBusy('') }
 }
 
-/** The pro forma of a final invoice, as it was when it was converted. Nothing on it changes any more. */
+/** The pro forma of a final invoice, kept from when it was converted. It can be edited without touching the final invoice. */
 function Converted({ b, co, go, back }: { b: Bill; co: Company; go: (inv: string) => void; back: ReactNode }) {
   const [busy, setBusy] = useState('')
   const paper = paperOf(b, false), { total } = totals(paper.data), paid = paidOf(paper.payments)
   return (
     <div>
-      <div className="iv-head">{back}<h2>{b.client}</h2><span className="iv-tag">Pro forma</span></div>
+      <div className="iv-head">{back}<h2>{paper.client}</h2><span className="iv-tag">Pro forma</span></div>
       <div className="iv-cols">
         <div className="iv-stack">
           <section className="iv-box">
@@ -434,9 +441,10 @@ function Converted({ b, co, go, back }: { b: Bill; co: Company; go: (inv: string
               <div className="big" style={{ border: 0, padding: 0 }}><dt>Total</dt><dd>{inr(total)}</dd></div>
               <div><dt>Received when converted</dt><dd>{inr(paid)}</dd></div>
             </dl>
-            <p className="pp-note">This is the pro forma as it was. Payments and changes are made on the final invoice.</p>
+            <p className="pp-note">Edit changes this pro forma only. Payments are added on the final invoice.</p>
             <button type="button" className="btn" onClick={() => go(String(b.id))}>Open final invoice</button>
             <div className="iv-acts">
+              {b.status === 'open' && <button type="button" className="btn ghost" onClick={() => go('editpf-' + b.id)}>Edit pro forma</button>}
               {typeof navigator.share === 'function' && <button type="button" className="btn ghost" disabled={!!busy} onClick={() => makePdf(paper, co, true, setBusy)}>{busy === 'share' ? 'Making the PDF…' : 'Share'}</button>}
               <button type="button" className="btn ghost" disabled={!!busy} onClick={() => makePdf(paper, co, false, setBusy)}>{busy === 'pdf' ? 'Making the PDF…' : 'Download PDF'}</button>
               <SaveToDrive client={b.client} name={fileName(paper)} make={() => pdfOf(paper, co)} />
