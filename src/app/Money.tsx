@@ -11,12 +11,12 @@ import { Delta, downloadCsv, HBars, inr, inrShort, Seg } from './charts'
 import { addClient, BILLING, billingMissing, blankClient, clientKey, listClients, saveClient, type Client, type ClientFields } from './clientData'
 import { listLeads, OPEN_STAGES, SOURCES, type Lead } from './leadData'
 import { iso, now, toast } from './lib'
-import { listBills, NotSetUp as NoInvoices, type Bill } from './billData'
+import { listBills, NotSetUp as NoInvoices, servicesOf, type Bill } from './billData'
 import { withInvoices } from './invoiceIncome'
 import { advice, fixed } from './moneyAdvice'
 import { AddSheet, AdvanceSheet, ClientSheet, DownloadSheet, EntrySheet, PaySheet, PersonSheet } from './MoneyForms'
 import type { BizSub } from './nav'
-import { brandTotal, listProposals, type PlanKey, type Proposal, type ProposalData } from './proposalData'
+import { listProposals, type Proposal, type ProposalData } from './proposalData'
 import {
   addEntries, addMonths, advanceOf, blankPerson, byCategory, bySource, cash, catName, leftOf, listEntries, listPeople, missing, monthLabel, monthOf, NotSetUp, paidOf, PERSON_KINDS, plan, putEntries,
   removeRow, saveEntry, savePerson, skipped, split, spread, sum, sumLeft, totals, type Entry, type EntryFields, type Payment, type Person, type PersonFields,
@@ -57,9 +57,7 @@ async function load(): Promise<Data & { noBills: boolean }> {
 
 /** What the client's newest proposal adds up to. */
 function offerOf(d: ProposalData, billing: 'monthly' | 'one-time'): number | null {
-  const keys: PlanKey[] = ['content', 'smm', 'combo', 'ads', 'seo', 'gads', 'web']
-  let n = keys.reduce((a, k) => a + (d.show[k] && d[k].selected >= 0 && (d[k].billing === 'one-time' ? 'one-time' : 'monthly') === billing ? d[k].plans[d[k].selected]?.price || 0 : 0), 0)
-  if (billing === 'one-time' && d.show.brand) n += brandTotal(d.brand).price || 0
+  const n = servicesOf(d).reduce((a, s) => a + (s.monthly === (billing === 'monthly') ? s.options[s.picked]?.price || 0 : 0), 0)
   return n || null
 }
 

@@ -95,12 +95,13 @@ main.wide { max-width: 1640px; }
 
 /* Service picker and branding list */
 .pp-svc { display: grid; gap: 6px; }
-.pp-svc label {
-  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; cursor: pointer;
+.pp-svc > div {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px;
   padding: 10px 12px; border-radius: 12px; border: 1.5px solid var(--line); font-size: 14px; font-weight: 600; color: var(--ink);
   transition: border-color .2s, background .2s;
 }
-.pp-svc label.on { border-color: var(--blue); background: #f1f3ff; }
+.pp-svc label { display: flex; align-items: center; gap: 10px; min-width: 0; cursor: pointer; } .pp-svc label input { flex: none; }
+.pp-svc > div.on { border-color: var(--blue); background: #f1f3ff; }
 .pp-svc input, .pp-tick input { accent-color: var(--blue); width: 17px; height: 17px; }
 .pp-svc em { font-style: normal; font-size: 11px; font-weight: 500; color: var(--muted); }
 .pp-tick { display: flex; align-items: center; gap: 8px; cursor: pointer; }
@@ -372,3 +373,15 @@ main.wide { max-width: 1640px; }
 .lk-new { border: 1px dashed #c9ccd6; color: #1b2fd0; font-weight: 700; }
 .lk-dlg .btn { display: block; width: 100%; margin-top: 8px; white-space: normal; }
 .lk-tick { display: flex; gap: 10px; align-items: flex-start; padding: 14px; border-radius: 14px; background: var(--white); color: var(--ink); font-size: 14px; cursor: pointer; } .lk-tick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--blue); }
+
+/* Monthly or one-time on every service, and services added by hand. */
+.pp-bill { flex: none; padding: 5px 4px 5px 8px; border: 1px solid #c9ccd6; border-radius: 8px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; }
+.pp-bill:focus-visible, .pp-bill:hover { border-color: var(--blue); }
+.pp-sec summary > .pp-bill { margin-left: auto; }
+.pp-sec summary > span:first-child { min-width: 0; }
+.pp-group-b > .pp-add, .pp-group-b > .pp-addsvc { margin: 10px 0 4px; }
+.pp-addsvc { display: grid; gap: 10px; } .pp-addsvc .pp-h { margin: 0; }
+.pp-ideas { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-ideas button { padding: 7px 11px; border: 1px solid #c9ccd6; border-radius: 99px; background: #fff; color: var(--ink); font: inherit; font-size: 13px; cursor: pointer; }
+.pp-ideas button:hover, .pp-ideas button[aria-pressed="true"] { border-color: var(--blue); color: var(--blue); }
+.btn.ghost.pp-svc-del { justify-self: start; padding: 8px 12px; font-size: 13px; color: var(--bad); border-color: #c9ccd6; }
